@@ -1,5 +1,6 @@
 
 require("dotenv").config();
+const http = require("http");
 
 const TOKEN = process.env.BOT_TOKEN;
 const ADMIN = Number(process.env.ADMIN_ID);
@@ -243,5 +244,14 @@ async function start() {
     }
   }
 }
+
+const PORT = process.env.PORT || 3000;
+
+http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("English Somali Academy Bot is running!");
+}).listen(PORT, "0.0.0.0", () => {
+  console.log("Server running on port " + PORT);
+});
 start()
 
