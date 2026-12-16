@@ -1,0 +1,171 @@
+
+const drafts = new Map();
+
+const sections = {
+  "0": "START HERE – Student Guide",
+  "1": "01 Beginner English",
+  "2": "02 Elementary English",
+  "3": "03 Intermediate English",
+  "4": "04 Upper-Intermediate English",
+  "5": "05 Advanced English",
+  "6": "06 Complete Grammar",
+  "7": "07 Speaking & Listening",
+  "8": "08 Exercises & Exams"
+};
+
+async function handleLessonAdmin(msg, db, send, states) {
+  const chat = msg.chat.id;
+  const text = (msg.text || "").trim();
+  const state = states.get(chat);
+
+  if (text === "/addlesson") {
+    drafts.delete(chat);
+    states.set(chat, "lesson_section");
+
+    let menu = "🎓 ENGLISH SOMALI ACADEMY\n";
+    menu += "📚 DOORO QAYBTA CASHARKA\n\n";
+
+    for (const [number, name] of Object.entries(sections)) {
+      menu += number + " - " + name + "\n";
+    }
+
+    return send(chat, menu + "\nGeli lambarka qaybta.");
+  }
+
+  if (!state || !state.startsWith("lesson_")) {
+    return false;
+  }
+
+  if (text === "/cancel") {
+    drafts.delete(chat);
+    states.delete(chat);
+    await send(chat, "Hawsha casharka waa la joojiyey.");
+    return true;
+  }
+
+  const draft = drafts.get(chat) || {};
+
+  if (state === "lesson_section") {
+    if (!sections[text]) {
+      await send(chat, "❌ Geli lambar u dhexeeya 0 iyo 8.");
+      return true;
+    }
+
+    draft.section = sections[text];
+    drafts.set(chat, draft);
+    states.set(chat, "lesson_video");
+
+    await send(chat,
+      "✅ Qaybta: " + draft.section +
+      "\n\nHadda ii soo dir VIDEO-ga casharka."
+    );
+    return true;
+  }
+
+  if (state === "lesson_video") {
+    if (!msg.video) {
+      await send(chat, "❌ Fadlan video ahaan ii soo dir casharka.");
+      return true;
+    }
+
+    draft.video_file_id = msg.video.file_id;
+    drafts.set(chat, draft);
+    states.set(chat, "lesson_title_en");
+
+    await send(chat, "✅ Video-ga waa la helay.\n\nGeli cinwaanka English.");
+    return true;
+  }
+
+  const steps = {
+    lesson_title_en: {
+      field: "title_en",
+      next: "lesson_title_so",
+      prompt: "Geli cinwaanka Somali."
+    },
+    lesson_title_so: {
+      field: "title_so",
+      next: "lesson_description_en",
+      prompt: "Geli sharaxaadda English."
+    },
+    lesson_description_en: {
+      field: "description_en",
+      next: "lesson_description_so",
+      prompt: "Geli sharaxaadda Somali."
+    },
+    lesson_description_so: {
+      field: "description_so",
+      next: "lesson_vocabulary",
+      prompt: "Geli erayada muhiimka ah.\nTusaale:\nImprove = Horumarin\nUnderstand = Fahmid\n\nHal eray saf kasta geli. Marka aad dhamayso qor: DONE"
+    }
+  };
+
+  if (steps[state]) {
+    if (!text) {
+      await send(chat, "❌ Fadlan qoraal geli.");
+      return true;
+    }
+
+    const step = steps[state];
+    draft[step.field] = text;
+    drafts.set(chat, draft);
+    states.set(chat, step.next);
+
+    await send(chat, step.prompt);
+    return true;
+  }
+
+  if (state === "lesson_vocabulary") {
+    if (text.toUpperCase() !== "DONE") {
+      if (!draft.vocabulary_lines) {
+        draft.vocabulary_lines = [];
+      }
+
+      draft.vocabulary_lines.push(text);
+      drafts.set(chat, draft);
+
+      await send(chat, "✅ Waa lagu daray. Sii wad ama qor DONE.");
+      return true;
+    }
+
+    draft.vocabulary = (draft.vocabulary_lines || [])
+      .map(line => {
+        const parts = line.split("=");
+        return {
+          en: (parts[0] || "").trim(),
+          so: (parts.slice(1).join("=") || "").trim()
+        };
+      })
+      .filter(item => item.en && item.so);
+
+    delete draft.vocabulary_lines;
+
+    try {
+      db.addLesson(draft);
+
+      const lessons = db.getLessons(draft.section);
+      const lesson = lessons[lessons.length - 1];
+
+      drafts.delete(chat);
+      states.delete(chat);
+
+      await send(chat,
+        "🎉 CASHARKA SI GUUL LEH AYAA LOO KAYDIYAY!\n\n" +
+        "📚 Qaybta: " + lesson.section +
+        "\n🎓 Casharka: Lesson " + lesson.lesson_number +
+        "\n🇬🇧 English: " + lesson.title_en +
+        "\n🇸🇴 Somali: " + lesson.title_so +
+        "\n📖 Erayada muhiimka ah: " + draft.vocabulary.length +
+        "\n\n✅ Video-ga iyo xogtiisa waa la kaydiyey."
+      );
+    } catch (error) {
+      console.log("Lesson save error:", error.message);
+      await send(chat, "❌ Casharka lama kaydin. Hubi database-ka.");
+    }
+
+    return true;
+  }
+
+  return true;
+}
+
+module.exports = { handleLessonAdmin };
