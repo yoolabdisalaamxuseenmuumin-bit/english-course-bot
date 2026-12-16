@@ -3,7 +3,7 @@ require("dotenv").config();
 const express = require("express");
 const app = express();
 const db = require("./database");
-
+const { handleLessonAdmin } = require("./lesson-admin");
 app.use(express.static("public"));
 
 const TOKEN = process.env.BOT_TOKEN;
@@ -129,6 +129,9 @@ async function showAdminPanel(chat) {
           ],
           [
             { text: "📊 Tirakoob", callback_data: "adm_stats" }
+          ],
+          [
+            { text: "📚 MAAMULKA CASHARRADA", callback_data: "lesson_admin" }
           ]
         ]
       }
@@ -323,6 +326,120 @@ async function showStats(chat) {
   );
 }
 
+
+const courseSections = {
+  "0": "START HERE – Student Guide",
+  "1": "01 Beginner English",
+  "2": "02 Elementary English",
+  "3": "03 Intermediate English",
+  "4": "04 Upper-Intermediate English",
+  "5": "05 Advanced English",
+  "6": "06 Complete Grammar",
+  "7": "07 Speaking & Listening",
+  "8": "08 Exercises & Exams"
+};
+
+function escapeHTML(value) {
+  return String(value || "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;",
+    '"': "&quot;", "'": "&#39;"
+  })[c]);
+}
+
+async function showCourseSections(chat) {
+  const buttons = Object.entries(courseSections).map(([id, name]) => [{
+    text: "📚 " + name,
+    callback_data: "course_sec_" + id
+  }]);
+
+  return send(chat,
+    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n\n" +
+    "Dooro qaybta aad rabto inaad barato:",
+    { reply_markup: { inline_keyboard: buttons } }
+  );
+}
+
+async function showSectionLessons(chat, sectionId) {
+  const section = courseSections[sectionId];
+  if (!section) return send(chat, "❌ Qaybtan lama helin.");
+
+  const lessons = db.getLessons(section);
+
+  if (!lessons.length) {
+    return send(chat,
+      "📚 " + escapeHTML(section) +
+      "\n\nCasharro weli laguma darin qaybtan."
+    );
+  }
+
+  const buttons = lessons.map(lesson => [{
+    text: "▶️ Lesson " + lesson.lesson_number + " – " + lesson.title_en,
+    callback_data: "course_lesson_" + lesson.id
+  }]);
+
+  buttons.push([{
+    text: "⬅️ Qaybaha koorsada",
+    callback_data: "course_back"
+  }]);
+
+  return send(chat,
+    "📚 <b>" + escapeHTML(section) + "</b>\n\n" +
+    "Dooro casharka aad rabto:",
+    { reply_markup: { inline_keyboard: buttons } }
+  );
+}
+
+async function sendCourseLesson(chat, lessonId) {
+  const lesson = db.getAllLessons().find(
+    item => Number(item.id) === Number(lessonId)
+  );
+
+  if (!lesson) return send(chat, "❌ Casharkan lama helin.");
+
+  const video = await telegram("sendVideo", {
+    chat_id: chat,
+    video: lesson.video_file_id,
+    caption: "🎓 Lesson " + lesson.lesson_number +
+      "\n🇬🇧 " + lesson.title_en +
+      "\n🇸🇴 " + lesson.title_so
+  });
+
+  if (!video.ok) {
+    return send(chat, "❌ Video-ga lama soo diri karin. Fadlan maamulka la xiriir.");
+  }
+
+  await send(chat,
+    "📖 <b>ENGLISH DESCRIPTION</b>\n\n" +
+    escapeHTML(lesson.description_en) +
+    "\n\n🇸🇴 <b>SHARAXAADDA SOMALI</b>\n\n" +
+    escapeHTML(lesson.description_so)
+  );
+
+  let vocabulary = [];
+  try {
+    vocabulary = JSON.parse(lesson.vocabulary || "[]");
+  } catch (error) {
+    vocabulary = [];
+  }
+
+  if (vocabulary.length) {
+    const words = vocabulary.map(item =>
+      "🇬🇧 " + escapeHTML(item.en) +
+      " = 🇸🇴 " + escapeHTML(item.so)
+    ).join("\n");
+
+    await send(chat,
+      "📚 <b>IMPORTANT VOCABULARY</b>\n\n" + words
+    );
+  }
+
+  return send(chat,
+    "✅ Casharka " + lesson.lesson_number +
+    " waa laguu soo diray.\n\n" +
+    "Si aad cashar kale u doorato qor /courses."
+  );
+}
+
 async function handle(update) {
   // JOIN REQUESTS
   if (update.chat_join_request) {
@@ -404,8 +521,18 @@ async function handle(update) {
       );
     }
 
+    // STUDENT COURSES
+    if (msg.text === "/courses") {
+      if (!db.hasAccess(user.id) && !isAdmin(user.id)) {
+        return send(chat, "❌ Koorsada waxaa geli kara ardayda xubinnimadoodu firfircoon tahay.");
+      }
+      return showCourseSections(chat);
+    }
+
     // ADMIN
     if (isAdmin(user.id)) {
+      const lessonHandled = await handleLessonAdmin(msg, db, send, adminStates);
+      if (lessonHandled) return;
       return handleAdminMessage(msg);
     }
 
@@ -518,8 +645,40 @@ async function handle(update) {
       );
     }
 
+    // STUDENT COURSE BUTTONS
+    if (data.startsWith("course_sec_") ||
+        data.startsWith("course_lesson_") ||
+        data === "course_back") {
+
+      if (!db.hasAccess(q.from.id) && !isAdmin(q.from.id)) {
+        return send(chat, "❌ Xubinnimadaadu ma shaqaynayso. Fadlan la xiriir maamulka.");
+      }
+
+      if (data === "course_back") {
+        return showCourseSections(chat);
+      }
+
+      if (data.startsWith("course_sec_")) {
+        return showSectionLessons(chat, data.replace("course_sec_", ""));
+      }
+
+      if (data.startsWith("course_lesson_")) {
+        const lessonId = Number(data.replace("course_lesson_", ""));
+        return sendCourseLesson(chat, lessonId);
+      }
+    }
+
     // ADMIN ONLY
     if (!isAdmin(q.from.id)) return;
+
+    if (data === "lesson_admin") {
+      return send(chat,
+        "📚 MAAMULKA CASHARRADA\n\n" +
+        "Si aad cashar cusub u geliso, qor:\n" +
+        "/addlesson\n\n" +
+        "Si aad uga noqoto, qor /cancel"
+      );
+    }
 
     if (data === "adm_free") {
       return adminInput(chat, "free",

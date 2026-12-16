@@ -120,10 +120,63 @@ function markReminder(id, type, sentAt) {
     VALUES (?, ?, ?)
   `).run(id, type, sentAt);
 }
-
 module.exports = {
   db, getStudent, setAccess, revokeAccess,
   hasAccess, getExpired, getStudents,
   savePayment, approvePayment, rejectPayment,
-  markReminder
+  markReminder,
+  addLesson, getLessons, getAllLessons
 };
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS lessons (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  section TEXT NOT NULL,
+  lesson_number INTEGER NOT NULL,
+  video_file_id TEXT NOT NULL,
+  title_en TEXT NOT NULL,
+  title_so TEXT NOT NULL,
+  description_en TEXT DEFAULT '',
+  description_so TEXT DEFAULT '',
+  vocabulary TEXT DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  UNIQUE(section, lesson_number)
+);
+`);
+
+function addLesson(data) {
+  const number = db.prepare(`
+    SELECT COALESCE(MAX(lesson_number), 0) + 1 AS next
+    FROM lessons WHERE section = ?
+  `).get(data.section).next;
+
+  return db.prepare(`
+    INSERT INTO lessons (
+      section, lesson_number, video_file_id,
+      title_en, title_so, description_en,
+      description_so, vocabulary, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    data.section, number, data.video_file_id,
+    data.title_en, data.title_so,
+    data.description_en || '',
+    data.description_so || '',
+    JSON.stringify(data.vocabulary || []),
+    Math.floor(Date.now() / 1000)
+  );
+}
+
+function getLessons(section) {
+  return db.prepare(`
+    SELECT * FROM lessons
+    WHERE section = ?
+    ORDER BY lesson_number ASC
+  `).all(section);
+}
+
+function getAllLessons() {
+  return db.prepare(`
+    SELECT * FROM lessons
+    ORDER BY section, lesson_number
+  `).all();
+}
