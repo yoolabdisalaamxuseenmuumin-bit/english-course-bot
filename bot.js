@@ -1,21 +1,46 @@
-
 require("dotenv").config();
-const http = require("http");
+
+const express = require("express");
+const app = express();
+const db = require("./database");
+
+app.use(express.static("public"));
 
 const TOKEN = process.env.BOT_TOKEN;
 const ADMIN = Number(process.env.ADMIN_ID);
 const CHANNEL = process.env.CHANNEL_ID;
 
 const API = `https://api.telegram.org/bot${TOKEN}`;
+const adminStates = new Map();
+
 
 async function telegram(method, data = {}) {
-  const response = await fetch(`${API}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data)
-  });
+  try {
+    const response = await fetch(`${API}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data)
+    });
 
-  return response.json();
+    const result = await response.json();
+
+    if (!response.ok || !result.ok) {
+      console.log("Telegram API error:", method, response.status, result.description);
+    }
+
+    return result;
+  } catch (error) {
+    console.log(
+      "Telegram connection failed:",
+      method,
+      error.cause?.code || error.cause?.message || error.message
+    );
+
+    return {
+      ok: false,
+      description: error.cause?.code || error.message
+    };
+  }
 }
 
 async function send(chat, text, extra = {}) {
@@ -27,62 +52,406 @@ async function send(chat, text, extra = {}) {
   });
 }
 
-async function handle(update) {
-  if (update.message) {
-    const msg = update.message;
-    const chat = msg.chat.id;
-    const user = msg.from;
+function isAdmin(id) {
+  return Number(id) === ADMIN;
+}
 
-    // START
-    if (msg.text === "/start") {
+function formatRemaining(until) {
+  const seconds = Math.max(
+    0,
+    until - Math.floor(Date.now() / 1000)
+  );
+
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+
+  return `${days} maalmood iyo ${hours} saacadood`;
+}
+
+async function createInvite() {
+  return telegram("createChatInviteLink", {
+    chat_id: CHANNEL,
+    name: "Academy Student",
+    creates_join_request: true,
+    expire_date: Math.floor(Date.now() / 1000) + 86400
+  });
+}
+
+async function sendStudentInvite(id, link) {
+  return send(id,
+    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n\n" +
+    "Hambalyo! Gelitaanka koorsada waa laguu oggolaaday.\n\n" +
+    "Riix linkigan si aad ugu biirto Private Channel-ka:\n\n" +
+    link +
+    "\n\n⏳ Linkigu wuxuu shaqaynayaa 24 saacadood. " +
+    "Markaad codsato gelitaanka, bot-ku si otomaatig ah ayuu kuu aqbalayaa."
+  );
+}
+
+async function removeFromChannel(id) {
+  const banned = await telegram("banChatMember", {
+    chat_id: CHANNEL,
+    user_id: id
+  });
+
+  if (banned.ok) {
+    await telegram("unbanChatMember", {
+      chat_id: CHANNEL,
+      user_id: id,
+      only_if_banned: true
+    });
+  } else {
+    console.log("Ka saarista channel-ka way fashilantay:",
+      banned.description);
+  }
+
+  return banned;
+}
+
+async function showAdminPanel(chat) {
   return send(chat,
-    "🎓 KU SOO DHAWOW ENGLISH SOMALI ACADEMY!\n\n" +
-    "Baro luuqadda Ingiriisiga adigoo Af-Soomaali laguugu sharxayo. Waxaan kuu diyaarinay casharro kaa caawinaya inaad fahanto, akhrido, qorto, kuna hadasho English si kalsooni leh. ❤️\n\n" +
-    "📚 MACLUUMAADKA KOORSADA\n\n" +
-    "💵 Qiimaha: $3 oo keliya\n" +
-    "📅 Muddada: 30 maalmood\n" +
-    "🎓 Helitaanka: Channel gaar ah oo loogu talagalay ardayda.\n\n" +
-    "━━━━━━━━━━━━━━━━━━\n\n" +
-    "💳 HABKA LACAG-BIXINTA – EVC PLUS\n\n" +
-    "Waxaad lacagta ku bixin kartaa Hormuud EVC Plus.\n\n" +
-    "1️⃣ Fur qaybta wicitaanka ee telefoonkaaga Hormuud.\n\n" +
-    "2️⃣ Geli koodhkan lacag-dirista:\n\n" +
-    "📱 *712*616785024*3#\n\n" +
-    "3️⃣ Riix badhanka wicitaanka (Call).\n\n" +
-    "4️⃣ Hubi macluumaadka lacag-dirista.\n\n" +
-    "👤 Magaca qofka lacagta loo dirayo:\n" +
-    "ABDI FITAH ABDISLAM XUSEYN\n\n" +
-    "💵 Lacagta: $3\n\n" +
-    "⚠️ Hubi lambarka, magaca iyo lacagta ka hor xaqiijinta.\n\n" +
-    "━━━━━━━━━━━━━━━━━━\n\n" +
-    "📩 MARKAAD LACAGTA DIRTO\n\n" +
-    "1. Ka qaad Screenshot caddeynta lacagta.\n" +
-    "2. Halkan Telegram Bot-ka noogu soo dir sawirka.\n" +
-    "3. Maamulka ayaa hubinaya lacag-bixintaada.\n" +
-    "4. Marka lacagta la xaqiijiyo, waxaa laguu soo dirayaa link gaar ah oo aad kaga biirayso channel-ka koorsada.\n\n" +
-    "🎉 DIYAAR U NOQO BILAABIDDA WAXBARASHADAADA!\n\n" +
-    "❤️ Waad ku mahadsan tahay inaad dooratay ENGLISH SOMALI ACADEMY.\n\n" +
-    "English-kaaga maanta bilow, mustaqbalkaagana dhis! 🎓\n\n" +
-"🌐 Sidoo kale booqo website-keena English Somali Academy, kaas oo kuu fududaynaya inaad barato oo aad u fahanto luuqadda Ingiriisiga si dabiici ah, sida dadka afka Ingiriisiga ku dhashay. ❤️\n\n" +
-"👇 <a href=\"https://englishsomali.abasthan.app/\">Booqo website-keena</a>",
+    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+    "👨‍💻 ADMIN MANAGEMENT PANEL\n\n" +
+    "Dooro hawsha aad rabto:",
     {
       reply_markup: {
-        inline_keyboard: [[
-          {
-            text: "📩 Dir caddeynta lacagta",
-            callback_data: "course"
-          }
-        ]]
+        inline_keyboard: [
+          [
+            { text: "🎁 Sii FREE 3 maalmood", callback_data: "adm_free" }
+          ],
+          [
+            { text: "⏳ Kordhi muddada", callback_data: "adm_extend" },
+            { text: "🚫 Ka jooji", callback_data: "adm_revoke" }
+          ],
+          [
+            { text: "🔍 Hubi arday", callback_data: "adm_student" },
+            { text: "👥 Liiska ardayda", callback_data: "adm_list" }
+          ],
+          [
+            { text: "📊 Tirakoob", callback_data: "adm_stats" }
+          ]
+        ]
       }
     }
   );
 }
 
-    // ADMIN KA HA QAABILIN CADDEYN
-    if (chat === ADMIN) return;
+async function adminInput(chat, state, message) {
+  adminStates.set(chat, state);
+  return send(chat, message + "\n\n/cancel si aad uga noqoto.");
+}
 
-    // SAWIRKA CADDEYNTA
+async function handleAdminMessage(msg) {
+  const chat = msg.chat.id;
+  const text = (msg.text || "").trim();
+
+  if (text === "/admin") {
+    return showAdminPanel(chat);
+  }
+
+  if (text === "/cancel") {
+    adminStates.delete(chat);
+    return send(chat, "Hawshii waa la joojiyey.");
+  }
+
+  if (text === "/students") {
+    return showStudents(chat);
+  }
+
+  if (text === "/free") {
+    return adminInput(chat, "free",
+      "🎁 Geli Telegram ID-ga ardayga aad siinayso FREE 3 maalmood.");
+  }
+
+  if (text === "/extend") {
+    return adminInput(chat, "extend",
+      "⏳ Geli Telegram ID-ga iyo maalmaha aad ku kordhinayso.\nTusaale: 123456789 30");
+  }
+
+  if (text === "/revoke") {
+    return adminInput(chat, "revoke",
+      "🚫 Geli Telegram ID-ga ardayga aad ka joojinayso.");
+  }
+
+  if (text === "/student") {
+    return adminInput(chat, "student",
+      "🔍 Geli Telegram ID-ga ardayga aad rabto inaad hubiso.");
+  }
+
+  const state = adminStates.get(chat);
+  if (!state || !text) return;
+
+  adminStates.delete(chat);
+
+  if (state === "free") {
+    const id = Number(text);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return send(chat, "❌ Telegram ID sax ah geli.");
+    }
+
+    const invite = await createInvite();
+    if (!invite.ok) {
+      return send(chat, "❌ Link lama samayn: " + invite.description);
+    }
+
+    const until = db.setAccess(id, "", "", 3, "free");
+    await sendStudentInvite(id, invite.result.invite_link);
+
+    return send(chat,
+      "✅ FREE waa la siiyey.\n" +
+      "Arday: " + id +
+      "\nMuddada: 3 maalmood\n" +
+      "Dhammaadka: " +
+      new Date(until * 1000).toLocaleString()
+    );
+  }
+
+  if (state === "extend") {
+    const parts = text.split(/\s+/);
+    const id = Number(parts[0]);
+    const days = Number(parts[1]);
+
+    if (!Number.isSafeInteger(id) || id <= 0 ||
+        !Number.isInteger(days) || days < 1 || days > 3650) {
+      return send(chat,
+        "❌ Xog khaldan. Tusaale ahaan geli:\n123456789 30");
+    }
+
+    const old = db.getStudent(id);
+    const until = db.setAccess(
+      id,
+      old?.first_name || "",
+      old?.username || "",
+      days,
+      old?.access_type || "paid"
+    );
+
+    const invite = await createInvite();
+
+    if (invite.ok) {
+      await sendStudentInvite(id, invite.result.invite_link);
+    }
+
+    return send(chat,
+      "✅ Muddada waa la kordhiyey.\n" +
+      "Arday: " + id +
+      "\nMaalmaha lagu daray: " + days +
+      "\nWaqtiga u harsan: " + formatRemaining(until)
+    );
+  }
+
+  if (state === "revoke") {
+    const id = Number(text);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return send(chat, "❌ Telegram ID sax ah geli.");
+    }
+
+    db.revokeAccess(id);
+    const result = await removeFromChannel(id);
+
+    return send(chat,
+      "🚫 Gelitaanka ardayga waa la joojiyey.\n" +
+      "ID: " + id +
+      "\nChannel removal: " + (result.ok ? "Waa la fuliyey" : "Hubi rukhsadda bot-ka.")
+    );
+  }
+
+  if (state === "student") {
+    const id = Number(text);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return send(chat, "❌ Telegram ID sax ah geli.");
+    }
+
+    const student = db.getStudent(id);
+    if (!student) {
+      return send(chat, "Ardaygan xogtiisa database-ka lagama helin.");
+    }
+
+    return send(chat,
+      "👤 <b>XOGTA ARDAYGA</b>\n\n" +
+      "ID: " + student.telegram_id +
+      "\nMagac: " + (student.first_name || "Ma jiro") +
+      "\nUsername: @" + (student.username || "Ma jiro") +
+      "\nXaalad: " + student.status +
+      "\nNooca: " + (student.access_type || "Ma jiro") +
+      "\nWaqtiga u harsan: " +
+      formatRemaining(student.access_until) +
+      "\nTaariikhda dhammaadka: " +
+      new Date(student.access_until * 1000).toLocaleString()
+    );
+  }
+}
+
+async function showStudents(chat) {
+  const students = db.getStudents().slice(0, 30);
+
+  if (!students.length) {
+    return send(chat, "Weli arday lama diiwaangelin.");
+  }
+
+  let message = "👥 <b>ARDAYDA ACADEMY</b>\n\n";
+
+  for (const s of students) {
+    message +=
+      "ID: " + s.telegram_id +
+      "\nXaalad: " + s.status +
+      "\nNooc: " + (s.access_type || "Ma jiro") +
+      "\nHarsan: " + formatRemaining(s.access_until) +
+      "\n──────────────\n";
+  }
+
+  return send(chat, message);
+}
+
+async function showStats(chat) {
+  const students = db.getStudents();
+  const active = students.filter(s => db.hasAccess(s.telegram_id));
+  const pending = db.db.prepare(
+    "SELECT COUNT(*) AS total FROM payments WHERE status='pending'"
+  ).get();
+
+  const approved = db.db.prepare(
+    "SELECT COUNT(*) AS total FROM payments WHERE status='approved'"
+  ).get();
+
+  return send(chat,
+    "📊 <b>ACADEMY STATISTICS</b>\n\n" +
+    "👥 Ardayda diiwaangashan: " + students.length +
+    "\n✅ Xubnaha firfircoon: " + active.length +
+    "\n⏳ Codsiyada sugaya: " + pending.total +
+    "\n💰 Lacag-bixinnada la ansixiyey: " + approved.total
+  );
+}
+
+async function handle(update) {
+  // JOIN REQUESTS
+  if (update.chat_join_request) {
+    const request = update.chat_join_request;
+    const id = request.from.id;
+
+    if (String(request.chat.id) !== String(CHANNEL)) return;
+
+    if (db.hasAccess(id)) {
+      const result = await telegram("approveChatJoinRequest", {
+        chat_id: CHANNEL,
+        user_id: id
+      });
+
+      if (result.ok) {
+        await send(id,
+          "🎉 Kusoo dhawoow English Somali Academy!\n" +
+          "Gelitaanka koorsadaada waa la xaqiijiyey."
+        );
+      }
+    } else {
+      await telegram("declineChatJoinRequest", {
+        chat_id: CHANNEL,
+        user_id: id
+      });
+
+      await send(id,
+        "❌ Weli ma haysatid oggolaansho koorso.\n" +
+        "Fadlan la xiriir maamulka."
+      );
+    }
+    return;
+  }
+
+  // MESSAGES
+  if (update.message) {
+    const msg = update.message;
+    const chat = msg.chat.id;
+    const user = msg.from;
+
+    if (msg.text === "/start") {
+      return send(chat,
+        "🎓 <b>KU SOO DHAWOW ENGLISH SOMALI ACADEMY!</b>\n\n" +
+        "Baro luuqadda Ingiriisiga adigoo Af-Soomaali laguugu sharxayo. " +
+        "Waxaan kuu diyaarinay casharro kaa caawinaya inaad fahanto, " +
+        "akhrido, qorto, kuna hadasho English si kalsooni leh. ❤️\n\n" +
+        "📚 <b>MACLUUMAADKA KOORSADA</b>\n\n" +
+        "💵 Qiimaha: $3 oo keliya\n" +
+        "📅 Muddada: 30 maalmood\n" +
+        "🎓 Helitaanka: Private Channel gaar ah.\n\n" +
+        "💳 <b>HABKA LACAG-BIXINTA – EVC PLUS</b>\n\n" +
+        "Hormuud EVC Plus:\n" +
+        "📱 *712*616785024*3#\n\n" +
+        "Magaca: ABDI FITAH ABDISLAM XUSEYN\n" +
+        "Lacagta: $3\n\n" +
+        "📩 <b>MARKAAD LACAGTA DIRTO</b>\n\n" +
+        "1. Ka qaad Screenshot caddeynta lacagta.\n" +
+        "2. Halkan noogu soo dir sawirka.\n" +
+        "3. Maamulka ayaa hubinaya lacagta.\n" +
+        "4. Marka la ansixiyo, waxaad helaysaa link gaar ah.\n\n" +
+        "🌐 <a href=\"https://englishsomali.abasthan.app/\">Booqo website-keena</a>\n\n" +
+        "❤️ English-kaaga maanta bilow!",
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [{
+                text: "🎓 FUR ACADEMY",
+                web_app: {
+                  url: "https://englishsomali.abasthan.app/"
+                }
+              }],
+              [{
+                text: "📩 Dir caddeynta lacagta",
+                callback_data: "course"
+              }]
+            ]
+          }
+        }
+      );
+    }
+
+    // ADMIN
+    if (isAdmin(user.id)) {
+      return handleAdminMessage(msg);
+    }
+
+    // STUDENT STATUS
+    if (msg.text === "/status") {
+      const student = db.getStudent(user.id);
+
+      if (!db.hasAccess(user.id)) {
+        return send(chat,
+          "❌ Xubinnimadaadu ma shaqaynayso.\n" +
+          "Fadlan la xiriir maamulka."
+        );
+      }
+
+      return send(chat,
+        "✅ Xubinnimadaadu waa firfircoon tahay.\n" +
+        "Waqtiga kuu harsan: " +
+        formatRemaining(student.access_until)
+      );
+    }
+
+    // NEW INVITE LINK
+    if (msg.text === "/link") {
+      if (!db.hasAccess(user.id)) {
+        return send(chat, "❌ Ma lihid gelitaan firfircoon.");
+      }
+
+      const invite = await createInvite();
+      if (!invite.ok) {
+        return send(chat, "Link lama samayn. Fadlan maamulka la xiriir.");
+      }
+
+      return sendStudentInvite(user.id, invite.result.invite_link);
+    }
+
+    // PAYMENT PROOF
     if (msg.photo) {
+      const pending = db.db.prepare(`
+        SELECT id FROM payments
+        WHERE telegram_id = ? AND status = 'pending'
+      `).get(user.id);
+
+      if (!pending) {
+        db.savePayment(user.id, 3);
+      }
+
       await send(chat,
         "⏳ Caddeyntaada waa la helay!\n\n" +
         "Maamulka ayaa hubinaya lacag-bixintaada. Fadlan sug."
@@ -102,7 +471,7 @@ async function handle(update) {
       }
 
       return send(ADMIN,
-        "📩 CODSI LACAG-BIXIN CUSUB!\n\n" +
+        "📩 <b>CODSI LACAG-BIXIN CUSUB!</b>\n\n" +
         "👤 Magac: " + (user.first_name || "") +
         "\n🆔 Telegram ID: " + user.id +
         "\n📱 Username: @" + (user.username || "Ma jiro") +
@@ -112,7 +481,7 @@ async function handle(update) {
           reply_markup: {
             inline_keyboard: [[
               {
-                text: "✅ Ansixi",
+                text: "✅ Ansixi – 30 maalmood",
                 callback_data: `approve_${user.id}`
               },
               {
@@ -138,70 +507,184 @@ async function handle(update) {
       callback_query_id: q.id
     });
 
-    // COURSE
     if (data === "course") {
       return send(chat,
         "🎓 ENGLISH SOMALI ACADEMY\n\n" +
         "Qiimaha: $3\n" +
         "Muddada: 30 maalmood\n\n" +
-        "💳 HABKA LACAG-BIXINTA\n" +
-        "Hormuud\n" +
+        "💳 Hormuud EVC Plus\n" +
         "Lambarka: 616785024\n\n" +
-        "Markaad lacagta bixiso:\n" +
-        "1. Sawir ka qaad caddeynta lacagta.\n" +
-        "2. Halkan noogu soo dir sawirka.\n" +
-        "3. Maamulka ayaa hubinaya lacagta.\n" +
-        "4. Marka la ansixiyo waxaad helaysaa linkiga koorsada.\n\n" +
-        "Mahadsanid! ❤️"
+        "Markaad lacagta bixiso, halkan noogu soo dir screenshot-ka caddeynta."
       );
     }
 
-    // ONLY ADMIN CAN APPROVE OR REJECT
-    if (chat !== ADMIN) return;
+    // ADMIN ONLY
+    if (!isAdmin(q.from.id)) return;
 
-    // APPROVE
+    if (data === "adm_free") {
+      return adminInput(chat, "free",
+        "🎁 Geli Telegram ID-ga ardayga FREE 3 maalmood la siinayo.");
+    }
+
+    if (data === "adm_extend") {
+      return adminInput(chat, "extend",
+        "⏳ Geli Telegram ID iyo maalmaha lagu kordhinayo.\nTusaale: 123456789 30");
+    }
+
+    if (data === "adm_revoke") {
+      return adminInput(chat, "revoke",
+        "🚫 Geli Telegram ID-ga ardayga gelitaanka laga joojinayo.");
+    }
+
+    if (data === "adm_student") {
+      return adminInput(chat, "student",
+        "🔍 Geli Telegram ID-ga ardayga.");
+    }
+
+    if (data === "adm_list") {
+      return showStudents(chat);
+    }
+
+    if (data === "adm_stats") {
+      return showStats(chat);
+    }
+
+    // APPROVE PAYMENT
     if (data.startsWith("approve_")) {
       const student = Number(data.split("_")[1]);
 
-      const link = await telegram("createChatInviteLink", {
-        chat_id: CHANNEL,
-        member_limit: 1,
-        expire_date: Math.floor(Date.now() / 1000) + 600
-      });
+      const pending = db.db.prepare(`
+        SELECT id FROM payments
+        WHERE telegram_id = ? AND status = 'pending'
+      `).get(student);
 
-      if (!link.ok) {
-        return send(ADMIN,
-          "❌ Link lama samayn: " + link.description
-        );
+      if (!pending) {
+        return send(chat, "⚠️ Codsigan hore ayaa loo maareeyey ama lama helin.");
       }
 
-      await send(student,
-        "Hambalyo! 🎉\n\n" +
-        "Lacag-bixintaada waa la ansixiyey.\n\n" +
-        "Halkan ka gal English Somali Academy:\n\n" +
-        link.result.invite_link +
-        "\n\nLink-gu wuxuu dhacayaa 10 daqiiqo gudahood."
-      );
+      const invite = await createInvite();
+      if (!invite.ok) {
+        return send(chat, "❌ Link lama samayn: " + invite.description);
+      }
 
-      return send(ADMIN,
-        "✅ Ardayga waa la ansixiyey.\nID: " + student
+      db.setAccess(student, "", "", 30, "paid");
+      db.approvePayment(student);
+
+      await sendStudentInvite(student, invite.result.invite_link);
+
+      return send(chat,
+        "✅ Ardayga waa la ansixiyey.\n" +
+        "ID: " + student +
+        "\nMuddada: 30 maalmood."
       );
     }
 
-    // REJECT
+    // REJECT PAYMENT
     if (data.startsWith("reject_")) {
       const student = Number(data.split("_")[1]);
+
+      const pending = db.db.prepare(`
+        SELECT id FROM payments
+        WHERE telegram_id = ? AND status = 'pending'
+      `).get(student);
+
+      if (!pending) {
+        return send(chat, "⚠️ Codsigan hore ayaa loo maareeyey ama lama helin.");
+      }
+
+      db.rejectPayment(student);
 
       await send(student,
         "Waan ka xunnahay. ❌\n\n" +
         "Caddeynta lacag-bixinta lama ansixin.\n" +
-        "Fadlan hubi lacagta oo maamulka la xiriir."
+        "Fadlan maamulka la xiriir."
       );
 
-      return send(ADMIN,
+      return send(chat,
         "❌ Codsiga waa la diiday.\nID: " + student
       );
     }
+  }
+}
+
+// AUTOMATIC EXPIRATION AND REMINDERS
+let checking = false;
+
+
+async function membershipCheck() {
+  if (checking) return;
+  checking = true;
+
+  try {
+    const expired = db.getExpired();
+
+    for (const student of expired) {
+      const result = await removeFromChannel(student.telegram_id);
+
+      if (!result.ok) {
+        console.log(
+          "Channel removal failed:",
+          student.telegram_id,
+          result.description
+        );
+        continue;
+      }
+
+      db.db.prepare(`
+        UPDATE students
+        SET status = 'expired', updated_at = ?
+        WHERE telegram_id = ?
+      `).run(Math.floor(Date.now() / 1000), student.telegram_id);
+
+      await send(ADMIN,
+        "⏰ Xubinnimada ardayga way dhammaatay.\n" +
+        "ID: " + student.telegram_id +
+        "\nChannel removal: Waa la fuliyey."
+      );
+    }
+
+    const active = db.getStudents().filter(
+      s => s.status === "active" && db.hasAccess(s.telegram_id)
+    );
+
+    const now = Math.floor(Date.now() / 1000);
+
+    for (const student of active) {
+      const remaining = student.access_until - now;
+
+      let type = "";
+      let message = "";
+
+      if (remaining <= 3 * 3600) {
+        type = "3_hours";
+        message = "⚠️ Waxaa kuu harsan 3 saacadood oo keliya xubinnimadaada Academy.";
+      } else if (remaining <= 86400) {
+        type = "1_day";
+        message = "⏳ Waxaa kuu harsan 1 maalin oo xubinnimadaada ah.";
+      } else if (remaining <= 3 * 86400) {
+        type = "3_days";
+        message = "📅 Waxaa kuu harsan 3 maalmood oo xubinnimadaada ah.";
+      }
+
+      if (type) {
+        const saved = db.markReminder(
+          student.telegram_id,
+          type,
+          student.access_until
+        );
+
+        if (saved.changes > 0) {
+          await send(student.telegram_id,
+            message +
+            "\n\nSi aad u sii wadato casharrada, fadlan cusboonaysii lacag-bixintaada."
+          );
+        }
+      }
+    }
+  } catch (error) {
+    console.log("Membership check error:", error.message);
+  } finally {
+    checking = false;
   }
 }
 
@@ -213,6 +696,9 @@ async function start() {
 
   console.log("English Somali Academy Bot is running...");
 
+  await membershipCheck();
+  setInterval(membershipCheck, 60 * 1000);
+
   let offset = 0;
 
   while (true) {
@@ -220,7 +706,11 @@ async function start() {
       const result = await telegram("getUpdates", {
         offset,
         timeout: 30,
-        allowed_updates: ["message", "callback_query"]
+        allowed_updates: [
+          "message",
+          "callback_query",
+          "chat_join_request"
+        ]
       });
 
       if (!result.ok) {
@@ -247,11 +737,12 @@ async function start() {
 
 const PORT = process.env.PORT || 3000;
 
-http.createServer((req, res) => {
-  res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("English Somali Academy Bot is running!");
-}).listen(PORT, "0.0.0.0", () => {
-  console.log("Server running on port " + PORT);
+app.get("/", (req, res) => {
+  res.sendFile(__dirname + "/public/index.html");
 });
-start()
 
+app.listen(PORT, "0.0.0.0", () => {
+  console.log("Academy Website running on port " + PORT);
+});
+
+start();

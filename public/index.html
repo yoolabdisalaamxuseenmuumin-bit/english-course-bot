@@ -1,0 +1,168 @@
+
+<!DOCTYPE html>
+<html lang="so">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#102744">
+<title>English Somali Academy</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Arial,sans-serif;background:#f4f6fa;color:#17243b;padding-bottom:85px}
+header{background:#102744;color:white;padding:27px 20px;border-radius:0 0 24px 24px}
+.brand{color:#e6bd62;font-size:13px;font-weight:bold}
+header h1{font-size:23px;margin:14px 0}
+header p{font-size:13px;color:#d6dfeb}
+.container{padding:18px;max-width:750px;margin:auto}
+.welcome{background:linear-gradient(120deg,#173d64,#102744);color:white;padding:23px;border-radius:18px;margin-bottom:22px}
+.welcome h2{margin-bottom:10px}
+.welcome p{font-size:13px;line-height:1.7}
+.section-title{font-size:18px;margin:22px 0 14px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.card{background:white;border-radius:15px;padding:17px;border:1px solid #edf0f5;box-shadow:0 3px 15px #1027440c}
+.card .emoji{font-size:27px;margin-bottom:12px}
+.card h3{font-size:15px;margin-bottom:8px}
+.card p{font-size:12px;color:#778398;line-height:1.6}
+.course{background:white;padding:17px;border-radius:15px;margin-bottom:13px}
+.btn{width:100%;border:0;border-radius:11px;background:#d5ad54;color:#142943;padding:14px;font-size:14px;font-weight:bold;margin-top:14px;cursor:pointer}
+.page{display:none}
+.page.active{display:block}
+.progress{height:8px;background:#e8edf4;border-radius:10px;margin-top:13px}
+.progress span{display:block;background:#d5ad54;height:8px;width:0;border-radius:10px}
+.price{font-size:28px;color:#c79c3e;font-weight:bold;margin:12px 0}
+nav{position:fixed;bottom:0;left:0;right:0;background:white;display:flex;justify-content:space-around;padding:12px 3px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -3px 15px #0001}
+nav button{background:none;border:0;color:#7b8798;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:5px}
+nav button span{font-size:21px}
+nav button.active{color:#b58a2c;font-weight:bold}
+@media(min-width:650px){.grid{grid-template-columns:repeat(3,1fr)}.container{padding:28px}}
+</style>
+</head>
+<body>
+
+<header>
+<div class="brand">🎓 ENGLISH SOMALI ACADEMY</div>
+<h1>Ku soo dhowow Academy-ga!</h1>
+<p>Learn English. Build your future.</p>
+</header>
+
+<main class="container">
+
+<section id="home" class="page active">
+<div class="welcome">
+<h2>👋 Salaam, Arday!</h2>
+<p>Ku soo dhowow xarunta waxbarashadaada. Maanta bilow safarkaaga barashada English-ka.</p>
+</div>
+
+<h2 class="section-title">Xarunta Waxbarashada</h2>
+<div class="grid">
+<div class="card" onclick="showPage('courses')"><div class="emoji">📚</div><h3>Koorsooyinka</h3><p>Dooro koorsada aad rabto.</p></div>
+<div class="card" onclick="showPage('lessons')"><div class="emoji">🎬</div><h3>Casharrada</h3><p>Daawo casharro English ah.</p></div>
+<div class="card" onclick="showPage('exams')"><div class="emoji">📝</div><h3>Imtixaannada</h3><p>Is tijaabi oo hel dhibcahaaga.</p></div>
+<div class="card" onclick="showPage('profile')"><div class="emoji">👤</div><h3>Akoonkayga</h3><p>Arag xogtaada.</p></div>
+</div>
+
+<h2 class="section-title">Horumarka Waxbarashada</h2>
+<div class="card">
+<h3>Bilow waxbarashadaada 🚀</h3>
+<p>Casharrada aad dhammaystirto halkan ayaa lagu muujin doonaa.</p>
+<div class="progress"><span></span></div>
+</div>
+
+<h2 class="section-title">Xubinnimada</h2>
+<div class="card">
+<h3>English Somali Academy</h3>
+<div class="price">$3 / 30 maalmood</div>
+<p>Hormuud EVC Plus – ansixinta maamulka.</p>
+<button class="btn" onclick="showPage('payment')">Faahfaahinta lacag-bixinta</button>
+</div>
+</section>
+
+<section id="courses" class="page">
+<h2 class="section-title">📚 Koorsooyinkeenna</h2>
+<div class="course"><h3>🇬🇧 Beginner English</h3><p>Bilow barashada English-ka.</p><button class="btn" onclick="showPage('lessons')">Fur koorsada</button></div>
+<div class="course"><h3>💬 Daily English Conversation</h3><p>Baro wada sheekaysiga maalinlaha ah.</p><button class="btn" onclick="showPage('lessons')">Fur koorsada</button></div>
+<div class="course"><h3>🏢 English for Work</h3><p>English-ka goobaha shaqada.</p><button class="btn" onclick="showPage('lessons')">Fur koorsada</button></div>
+</section>
+
+<section id="lessons" class="page">
+<h2 class="section-title">🎬 Casharrada</h2>
+<div class="course"><h3>Casharka 1 – Introduction</h3><p>English iyo tarjumaad Af-Soomaali.</p></div>
+<div class="course"><h3>Casharka 2 – Daily Conversation</h3><p>Wada sheekaysiga maalinlaha ah.</p></div>
+<p style="font-size:12px;color:#778398">Video-yada dhabta ah waxaan ku xiri doonnaa casharradaada.</p>
+</section>
+
+<section id="exams" class="page">
+<h2 class="section-title">📝 Imtixaanka</h2>
+<div class="card">
+<h3>What is your name?</h3>
+<p>Magacaagu waa maxay?</p>
+<button class="btn" onclick="checkAnswer(false)">I am fine</button>
+<button class="btn" onclick="checkAnswer(true)">My name is Ahmed</button>
+<button class="btn" onclick="checkAnswer(false)">Good morning</button>
+<p id="result" style="margin-top:15px"></p>
+</div>
+</section>
+
+<section id="profile" class="page">
+<h2 class="section-title">👤 Akoonkayga</h2>
+<div class="card">
+<div class="emoji">🎓</div>
+<h3 id="studentName">Ardayga Academy-ga</h3>
+<p>Telegram Account</p>
+<p style="margin-top:15px">Xubinnimada: <b id="membership">Sugaya xogta</b></p>
+</div>
+</section>
+
+<section id="payment" class="page">
+<h2 class="section-title">💳 Lacag-bixinta</h2>
+<div class="card">
+<h3>Membership</h3>
+<div class="price">$3</div>
+<p>30 maalmood</p>
+<hr style="margin:18px 0;border:0;border-top:1px solid #eee">
+<h3>Hormuud EVC Plus</h3>
+<p style="margin-top:10px">Lambarka: 616785024</p>
+<p style="margin-top:10px">Raac tilmaamaha bot-ka si aad lacagta u bixiso una soo dirto caddeynta.</p>
+<button class="btn" onclick="openBot()">Ku noqo Telegram Bot-ka</button>
+</div>
+</section>
+
+</main>
+
+<nav>
+<button class="active" onclick="showPage('home',this)"><span>🏠</span>Home</button>
+<button onclick="showPage('courses',this)"><span>📚</span>Courses</button>
+<button onclick="showPage('lessons',this)"><span>🎬</span>Lessons</button>
+<button onclick="showPage('exams',this)"><span>📝</span>Exams</button>
+<button onclick="showPage('profile',this)"><span>👤</span>Profile</button>
+</nav>
+
+<script>
+const tg=window.Telegram?.WebApp;
+if(tg){tg.ready();tg.expand();}
+
+function showPage(id,btn){
+document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+document.getElementById(id).classList.add('active');
+document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+if(btn)btn.classList.add('active');
+}
+
+function checkAnswer(correct){
+document.getElementById('result').textContent=correct?'✅ Waa sax! Hambalyo!':'❌ Isku day mar kale.';
+}
+
+function openBot(){
+if(tg){tg.close();}
+else{alert('Ka fur Telegram bot-kaaga si aad u bixiso lacagta.');}
+}
+
+if(tg && tg.initDataUnsafe && tg.initDataUnsafe.user){
+const user=tg.initDataUnsafe.user;
+document.getElementById('studentName').textContent=user.first_name;
+}
+</script>
+
+</body>
+</html>
