@@ -12,6 +12,8 @@ const CHANNEL = process.env.CHANNEL_ID;
 
 const API = `https://api.telegram.org/bot${TOKEN}`;
 const adminStates = new Map();
+const examStates = new Map();
+const quizAdminStates = new Map();
 
 
 async function telegram(method, data = {}) {
@@ -76,17 +78,29 @@ async function createInvite() {
     expire_date: Math.floor(Date.now() / 1000) + 86400
   });
 }
-
 async function sendStudentInvite(id, link) {
   return send(id,
     "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n\n" +
-    "Hambalyo! Gelitaanka koorsada waa laguu oggolaaday.\n\n" +
-    "Riix linkigan si aad ugu biirto Private Channel-ka:\n\n" +
+    "🎉 Hambalyo! Xubinnimadaada waa la ansixiyey.\n\n" +
+    "📅 Muddada: 30 maalmood\n\n" +
+    "🔗 Private Channel:\n" +
     link +
-    "\n\n⏳ Linkigu wuxuu shaqaynayaa 24 saacadood. " +
-    "Markaad codsato gelitaanka, bot-ku si otomaatig ah ayuu kuu aqbalayaa."
+    "\n\n" +
+    "📚 Riix badhanka hoose si aad u bilowdo koorsadaada.\n" +
+    "Waxbarashadaada waxay ka bilaabanaysaa START HERE.",
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{
+            text: "📚 BILOW KOORSADA",
+            callback_data: "course_start"
+          }]
+        ]
+      }
+    }
   );
 }
+
 
 async function removeFromChannel(id) {
   const banned = await telegram("banChatMember", {
@@ -131,6 +145,18 @@ async function showAdminPanel(chat) {
             { text: "📊 Tirakoob", callback_data: "adm_stats" }
           ],
           [
+            { text: "🎓 Gudbi Arday Imtixaan", callback_data: "adm_exam_pass" }
+          ],
+          [
+            { text: "📝 MAAMULKA IMTIXAANNADA", callback_data: "adm_quiz" }
+          ],
+          [
+            { text: "📊 NATIIJOOYINKA IMTIXAANNADA", callback_data: "adm_exam_results" }
+          ],
+          [
+            { text: "🔐 MAAMULKA FURITAANKA QAYBAHA", callback_data: "adm_section_access" }
+          ],
+          [
             { text: "📚 MAAMULKA CASHARRADA", callback_data: "lesson_admin" }
           ]
         ]
@@ -144,9 +170,84 @@ async function adminInput(chat, state, message) {
   return send(chat, message + "\n\n/cancel si aad uga noqoto.");
 }
 
+async function handleQuizAdminMessage(chat, text) {
+  const state = quizAdminStates.get(chat);
+
+  if (!state) return;
+
+  if (state.step === "question") {
+    state.question = text;
+    state.step = "option_a";
+    return send(chat, "🅰️ Geli jawaabta A:");
+  }
+
+  if (state.step === "option_a") {
+    state.options = [text];
+    state.step = "option_b";
+    return send(chat, "🅱️ Geli jawaabta B:");
+  }
+
+  if (state.step === "option_b") {
+    state.options.push(text);
+    state.step = "option_c";
+    return send(chat, "©️ Geli jawaabta C:");
+  }
+
+  if (state.step === "option_c") {
+    state.options.push(text);
+    state.step = "option_d";
+    return send(chat, "🅳 Geli jawaabta D:");
+  }
+
+  if (state.step === "option_d") {
+    state.options.push(text);
+    state.step = "correct";
+    return send(chat,
+      "✅ Geli xarafka jawaabta saxda ah: A, B, C ama D.");
+  }
+
+  if (state.step === "correct") {
+    const answer = text.toUpperCase();
+    const answerIndex = ["A", "B", "C", "D"].indexOf(answer);
+
+    if (answerIndex === -1) {
+      return send(chat, "❌ Geli A, B, C ama D.");
+    }
+
+    const questions = db.getExamQuestions(state.section);
+
+    if (questions.length >= 20) {
+      quizAdminStates.delete(chat);
+      return send(chat, "❌ Qaybtan waxay hore u leedahay 20 su'aalood.");
+    }
+
+    db.addExamQuestion({
+      section: state.section,
+      question: state.question,
+      options: state.options,
+      answer: answerIndex
+    });
+
+    quizAdminStates.delete(chat);
+
+    const total = db.getExamQuestions(state.section).length;
+
+    return send(chat,
+      "✅ <b>SU'AASHA WAA LA KAYDIYAY!</b>\n\n" +
+      "Qaybta: " + escapeHTML(state.section) +
+      "\nSu'aalaha hadda jira: " + total + "/20"
+    );
+  }
+}
+
 async function handleAdminMessage(msg) {
   const chat = msg.chat.id;
   const text = (msg.text || "").trim();
+
+  const quizState = quizAdminStates.get(chat);
+  if (quizState && text && !text.startsWith("/")) {
+    return handleQuizAdminMessage(chat, text);
+  }
 
   if (text === "/admin") {
     return showAdminPanel(chat);
@@ -154,6 +255,7 @@ async function handleAdminMessage(msg) {
 
   if (text === "/cancel") {
     adminStates.delete(chat);
+    quizAdminStates.delete(chat);
     return send(chat, "Hawshii waa la joojiyey.");
   }
 
@@ -185,6 +287,71 @@ async function handleAdminMessage(msg) {
   if (!state || !text) return;
 
   adminStates.delete(chat);
+
+  if (state === "section_access_students") {
+    const ids = [...new Set(text.split(/[ ,\n]+/)
+      .map(value => Number(value.trim()))
+      .filter(id => Number.isSafeInteger(id) && id > 0))];
+
+    if (!ids.length || ids.length !== text.split(/[ ,\n]+/)
+        .filter(value => value.trim()).length) {
+      return send(chat, "❌ ID-yada si sax ah u geli. Tusaale: 123456789, 987654321");
+    }
+
+    const validStudents = ids.filter(id => db.getStudent(id));
+
+    if (validStudents.length !== ids.length) {
+      const missing = ids.filter(id => !db.getStudent(id));
+      return send(chat,
+        "❌ Ardaydan database-ka lagama helin: " + missing.join(", ") +
+        "\nFadlan sax ID-yada oo mar kale isku day.");
+    }
+
+    adminStates.set(chat, {
+      type: "section_access_section",
+      studentIds: validStudents
+    });
+
+    const buttons = Object.entries(courseSections).map(([id, name]) => [{
+      text: name,
+      callback_data: "adm_sa_section_" + id
+    }]);
+
+    buttons.push([{ text: "⬅️ Admin Panel", callback_data: "adm_panel" }]);
+
+    return send(chat,
+      "✅ Ardayda waa la helay: " + validStudents.length +
+      "\nID-yada: " + validStudents.join(", ") +
+      "\n\nDooro qaybta aad rabto inaad maamusho:",
+      { reply_markup: { inline_keyboard: buttons } }
+    );
+  }
+
+  if (state === "exam_pass_student") {
+    const id = Number(text);
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return send(chat, "❌ Telegram ID sax ah geli.");
+    }
+
+    const student = db.getStudent(id);
+    if (!student) {
+      return send(chat, "❌ Ardaygan database-ka lagama helin.");
+    }
+
+    const buttons = Object.entries(courseSections).map(([sectionId, name]) => [{
+      text: "🎓 " + name,
+      callback_data: "adm_exam_approve_" + id + "_" + sectionId
+    }]);
+
+    return send(chat,
+      "🎓 <b>GUDDINTA ARDAYGA</b>\n\n" +
+      "Arday ID: " + id +
+      "\nMagac: " + escapeHTML(student.first_name || "Ma jiro") +
+      "\n\nDooro qaybta aad u oggolaanayso inuu gudbo:",
+      { reply_markup: { inline_keyboard: buttons } }
+    );
+  }
 
   if (state === "free") {
     const id = Number(text);
@@ -346,22 +513,134 @@ function escapeHTML(value) {
   })[c]);
 }
 
-async function showCourseSections(chat) {
-  const buttons = Object.entries(courseSections).map(([id, name]) => [{
-    text: "📚 " + name,
-    callback_data: "course_sec_" + id
-  }]);
+function canAccessSection(studentId, sectionId) {
+  const id = Number(sectionId);
 
-  return send(chat,
-    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n\n" +
-    "Dooro qaybta aad rabto inaad barato:",
-    { reply_markup: { inline_keyboard: buttons } }
+  if (!Number.isInteger(id) || id < 0 || id > 8) return false;
+
+  const manualAccess = db.getStudentSectionAccess(studentId, String(id));
+
+  if (manualAccess) {
+    return Number(manualAccess.is_open) === 1;
+  }
+
+  if (id === 0) return true;
+
+  const previousSection = courseSections[String(id - 1)];
+  if (!previousSection) return false;
+
+  const lessons = db.getLessons(previousSection);
+
+  if (!lessons.length) return false;
+
+  const allCompleted = lessons.every(lesson =>
+    db.isLessonCompleted(studentId, lesson.id)
   );
+
+  if (!allCompleted) return false;
+
+  return db.hasPassedSectionExam(studentId, previousSection) ||
+    db.hasAdminExamApproval(studentId, previousSection);
+}
+
+function isSectionCompleted(studentId, section) {
+  const lessons = db.getLessons(section);
+
+  if (!lessons.length) return false;
+
+  const allCompleted = lessons.every(lesson =>
+    db.isLessonCompleted(studentId, lesson.id)
+  );
+
+  if (!allCompleted) return false;
+
+  return db.hasPassedSectionExam(studentId, section) ||
+    db.hasAdminExamApproval(studentId, section);
+}
+
+async function showCourseSections(chat, studentPreview = false) {
+  const studentId = Number(chat);
+
+  const buttons = Object.entries(courseSections).map(([id, name]) => {
+    let label;
+
+    if ((isAdmin(studentId) && !studentPreview)) {
+      label = "📚 " + name;
+    } else {
+      const manualAccess = db.getStudentSectionAccess(studentId, id);
+
+      if (manualAccess) {
+        label = Number(manualAccess.is_open) === 1
+          ? "🔓 ADMIN-KA WUU FURAY: " + name
+          : "🔒 ADMIN-KU WUU XIRAY: " + name;
+      } else if (isSectionCompleted(studentId, name)) {
+        label = "✅ WAA LA DHAMMEEYEY: " + name;
+      } else if (canAccessSection(studentId, id)) {
+        label = "📍 HALKAN AYAAD JOOGTAA: " + name;
+      } else {
+        label = "🔒 QUFUL: " + name;
+      }
+    }
+
+    return [{
+      text: label,
+      callback_data: "course_sec_" + id
+    }];
+  });
+
+  const completedSections = Object.entries(courseSections)
+    .filter(([id, name]) => isSectionCompleted(studentId, name)).length;
+
+  const totalSections = Object.keys(courseSections).length;
+  const progress = Math.round((completedSections / totalSections) * 100);
+
+  const progressBar =
+    "🟦".repeat(Math.floor(progress / 10)) +
+    "⬜".repeat(10 - Math.floor(progress / 10));
+
+  const currentSection = Object.entries(courseSections)
+    .find(([id, name]) =>
+      !isSectionCompleted(studentId, name) &&
+      canAccessSection(studentId, id)
+    );
+
+  const dashboard = (isAdmin(studentId) && !studentPreview)
+    ? "🔐 <b>ADMIN DASHBOARD</b>\n\n" +
+      "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+      "📚 Maamul qaybaha iyo casharrada koorsada."
+    : "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+      "━━━━━━━━━━━━━━━━━━\n" +
+      "🌟 <b>SOO DHAWOOW ARDAY!</b>\n" +
+      "Safarkaaga barashada English-ka halkan ayuu ka bilaabmaa.\n\n" +
+      "📊 <b>HORUMARKAAGA GUUD</b>\n" +
+      "🏆 Qaybaha la dhammaystay: " +
+      completedSections + " / " + totalSections + "\n" +
+      progressBar + " " + progress + "%\n\n" +
+      (currentSection
+        ? "📍 <b>QAYBTA AAD JOOGTO</b>\n" +
+          currentSection[1] + "\n\n"
+        : "🎉 <b>DHAMMAAN QAYBAHA WAAD DHAMMAYSAY!</b>\n\n") +
+      "📚 <b>DOORO QAYBTA AAD RABTO</b>\n" +
+      "━━━━━━━━━━━━━━━━━━";
+
+  return send(chat, dashboard, {
+    reply_markup: { inline_keyboard: buttons }
+  });
 }
 
 async function showSectionLessons(chat, sectionId) {
   const section = courseSections[sectionId];
   if (!section) return send(chat, "❌ Qaybtan lama helin.");
+
+  const studentId = Number(chat);
+
+  if (!isAdmin(studentId) && !canAccessSection(studentId, sectionId)) {
+    return send(chat,
+      "🔒 <b>QAYBTAN WELI MA GAARIN</b>\\n\\n" +
+      "Weli ma aadan gaarin qaybtan. Fadlan marka hore dhammee casharrada iyo imtixaanka qaybta kaa horraysa. Markaas qaybta xigta ayaa kuu furmaysa.\\n\\n" +
+      "📚 Guul ayaan kuu rajaynaynaa!"
+    );
+  }
 
   const lessons = db.getLessons(section);
 
@@ -372,10 +651,29 @@ async function showSectionLessons(chat, sectionId) {
     );
   }
 
-  const buttons = lessons.map(lesson => [{
-    text: "▶️ Lesson " + lesson.lesson_number + " – " + lesson.title_en,
-    callback_data: "course_lesson_" + lesson.id
-  }]);
+  const completedCount = lessons.filter(lesson =>
+    db.isLessonCompleted(studentId, lesson.id)
+  ).length;
+
+  const remainingCount = lessons.length - completedCount;
+  const examStatus = getSectionExamStatus(studentId, section);
+
+  const buttons = lessons.map(lesson => {
+    const completed = db.isLessonCompleted(studentId, lesson.id);
+
+    return [{
+      text: (completed ? "✅ " : "▶️ ") +
+        "Lesson " + lesson.lesson_number + " – " + lesson.title_en,
+      callback_data: "course_lesson_" + lesson.id
+    }];
+  });
+
+  if (isAdmin(studentId) || examStatus.ready) {
+    buttons.push([{
+      text: "📝 QAAD IMTIXAANKA",
+      callback_data: "exam_start_" + sectionId
+    }]);
+  }
 
   buttons.push([{
     text: "⬅️ Qaybaha koorsada",
@@ -383,8 +681,14 @@ async function showSectionLessons(chat, sectionId) {
   }]);
 
   return send(chat,
-    "📚 <b>" + escapeHTML(section) + "</b>\n\n" +
-    "Dooro casharka aad rabto:",
+    "🎓 <b>" + escapeHTML(section) + "</b>\n\n" +
+    "📊 <b>HORUMARKAAGA</b>\n" +
+    "✅ Casharrada la dhammaystay: " + completedCount + "/" + lessons.length + "\n" +
+    "📚 Casharrada kuu harsan: " + remainingCount + "\n\n" +
+    (examStatus.ready
+      ? "🎉 Waxaad diyaar u tahay imtixaanka qaybtaan!"
+      : "📖 Sii wad casharrada si aad imtixaanka u furato.") +
+    "\n\nDooro casharka aad rabto:",
     { reply_markup: { inline_keyboard: buttons } }
   );
 }
@@ -395,6 +699,31 @@ async function sendCourseLesson(chat, lessonId) {
   );
 
   if (!lesson) return send(chat, "❌ Casharkan lama helin.");
+
+  const studentId = Number(chat);
+
+  if (!isAdmin(studentId)) {
+    const sectionEntry = Object.entries(courseSections)
+      .find(([id, name]) => name === lesson.section);
+
+    if (!sectionEntry || !canAccessSection(studentId, sectionEntry[0])) {
+      return send(chat, "🔒 Qaybtan weli kuu ma furna.");
+    }
+
+    const earlierLessons = db.getLessons(lesson.section)
+      .filter(item => Number(item.lesson_number) < Number(lesson.lesson_number));
+
+    const unfinished = earlierLessons.find(item =>
+      !db.isLessonCompleted(studentId, item.id)
+    );
+
+    if (unfinished) {
+      return send(chat,
+        "🔒 <b>Casharrada waa inaad u raacdaa kala horreyntooda.</b>\\n\\n" +
+        "Marka hore dhammee Lesson " + unfinished.lesson_number + "."
+      );
+    }
+  }
 
   const video = await telegram("sendVideo", {
     chat_id: chat,
@@ -436,8 +765,46 @@ async function sendCourseLesson(chat, lessonId) {
   return send(chat,
     "✅ Casharka " + lesson.lesson_number +
     " waa laguu soo diray.\n\n" +
-    "Si aad cashar kale u doorato qor /courses."
+    "Markaad dhammayso casharka riix badhanka hoose.",
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{
+            text: "✅ CASHARKAAN WAA DHAMMAAD",
+            callback_data: "complete_lesson_" + lesson.id
+          }],
+          [{
+            text: "⬅️ KU NOQO CASHARRADA QAYBTAN",
+            callback_data: "course_section_back_" +
+              Object.keys(courseSections).find(
+                id => courseSections[id] === lesson.section
+              )
+          }],
+          [{
+            text: "🎓 KU NOQO QAYBAHA KOORSADA",
+            callback_data: "course_back"
+          }]
+        ]
+      }
+    }
   );
+}
+
+function getSectionExamStatus(studentId, section) {
+  const lessons = db.getLessons(section);
+
+  if (!lessons.length) {
+    return { ready: false, remaining: 0 };
+  }
+
+  const remaining = lessons.filter(lesson =>
+    !db.isLessonCompleted(studentId, lesson.id)
+  ).length;
+
+  return {
+    ready: remaining === 0,
+    remaining
+  };
 }
 
 async function handle(update) {
@@ -519,6 +886,11 @@ async function handle(update) {
           }
         }
       );
+    }
+
+    // ADMIN STUDENT PREVIEW
+    if (msg.text === "/studentpreview" && isAdmin(user.id)) {
+      return showCourseSections(chat, true);
     }
 
     // STUDENT COURSES
@@ -633,7 +1005,13 @@ async function handle(update) {
     await telegram("answerCallbackQuery", {
       callback_query_id: q.id
     });
+if (data === "course_start") {
+  if (!db.hasAccess(q.from.id) && !isAdmin(q.from.id)) {
+    return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
+  }
 
+  return showSectionLessons(chat, "0");
+}
     if (data === "course") {
       return send(chat,
         "🎓 ENGLISH SOMALI ACADEMY\n\n" +
@@ -644,10 +1022,100 @@ async function handle(update) {
         "Markaad lacagta bixiso, halkan noogu soo dir screenshot-ka caddeynta."
       );
     }
+// COMPLETE STUDENT LESSON
+if (data.startsWith("complete_lesson_")) {
+  const studentId = q.from.id;
+  const lessonId = Number(data.replace("complete_lesson_", ""));
+
+  if (!db.hasAccess(studentId) && !isAdmin(studentId)) {
+    return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
+  }
+
+  const lesson = db.getAllLessons().find(
+    item => Number(item.id) === lessonId
+  );
+
+  if (!lesson) {
+    return send(chat, "❌ Casharkan lama helin.");
+  }
+
+  if (!isAdmin(studentId)) {
+    const sectionEntry = Object.entries(courseSections)
+      .find(([id, name]) => name === lesson.section);
+
+    if (!sectionEntry || !canAccessSection(studentId, sectionEntry[0])) {
+      return send(chat, "🔒 Qaybtan weli kuu ma furna.");
+    }
+
+    const earlierLessons = db.getLessons(lesson.section)
+      .filter(item => Number(item.lesson_number) < Number(lesson.lesson_number));
+
+    const unfinished = earlierLessons.find(item =>
+      !db.isLessonCompleted(studentId, item.id)
+    );
+
+    if (unfinished) {
+      return send(chat,
+        "🔒 Marka hore dhammee Lesson " + unfinished.lesson_number + "."
+      );
+    }
+  }
+
+  db.completeLesson(studentId, lessonId);
+
+  const status = getSectionExamStatus(studentId, lesson.section);
+
+  const sectionId = Object.keys(courseSections)
+    .find(id => courseSections[id] === lesson.section);
+
+  const backButtons = [
+    [{
+      text: "⬅️ KU NOQO CASHARRADA QAYBTAN",
+      callback_data: "course_section_back_" + sectionId
+    }],
+    [{
+      text: "🎓 KU NOQO QAYBAHA KOORSADA",
+      callback_data: "course_back"
+    }]
+  ];
+
+  if (status.ready) {
+    return send(chat,
+      "🎉 <b>HAMBALYO!</b>\n\n" +
+      "✅ Dhammaan casharrada qaybtan waad dhammaysay.\n\n" +
+      "📝 Hadda waxaad geli kartaa imtixaanka qaybta:\n" +
+      escapeHTML(lesson.section),
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{
+              text: "📝 QAAD IMTIXAANKA",
+              callback_data: "exam_start_" + sectionId
+            }],
+            ...backButtons
+          ]
+        }
+      }
+    );
+  }
+
+  return send(chat,
+    "🎉 <b>HAMBALYO!</b>\n\n" +
+    "Waxaad dhammaysay Lesson " + lesson.lesson_number + ".\n\n" +
+    "✅ Horumarkaaga waa la kaydiyey.\n" +
+    "📚 Casharrada harsan: " + status.remaining,
+    {
+      reply_markup: {
+        inline_keyboard: backButtons
+      }
+    }
+  );
+}
 
     // STUDENT COURSE BUTTONS
     if (data.startsWith("course_sec_") ||
         data.startsWith("course_lesson_") ||
+        data.startsWith("course_section_back_") ||
         data === "course_back") {
 
       if (!db.hasAccess(q.from.id) && !isAdmin(q.from.id)) {
@@ -656,6 +1124,11 @@ async function handle(update) {
 
       if (data === "course_back") {
         return showCourseSections(chat);
+      }
+
+      if (data.startsWith("course_section_back_")) {
+        const sectionId = data.replace("course_section_back_", "");
+        return showSectionLessons(chat, sectionId);
       }
 
       if (data.startsWith("course_sec_")) {
@@ -668,8 +1141,427 @@ async function handle(update) {
       }
     }
 
+    if (data === "adm_section_access") {
+      if (!isAdmin(q.from.id)) return;
+
+      return adminInput(chat, "section_access_students",
+        "🔐 <b>MAAMULKA FURITAANKA QAYBAHA</b>\n\n" +
+        "Geli Telegram ID-ga hal ama dhowr arday.\n" +
+        "Haddii ay badan yihiin, comma ku kala saar.\n\n" +
+        "Tusaale: 123456789, 987654321");
+    }
+
+    if (data.startsWith("adm_sa_action_")) {
+      if (!isAdmin(q.from.id)) return;
+
+      const selected = adminStates.get(chat);
+      if (!selected || selected.type !== "section_access_section" ||
+          !selected.sectionId || !Array.isArray(selected.studentIds)) {
+        return send(chat, "❌ Hawshii way dhacday. Dib uga bilow Admin Panel.");
+      }
+
+      const action = data.replace("adm_sa_action_", "");
+
+      if (!["open", "lock", "auto"].includes(action)) {
+        return send(chat, "❌ Doorasho khaldan.");
+      }
+
+      for (const studentId of selected.studentIds) {
+        if (action === "auto") {
+          db.clearStudentSectionAccess(studentId, selected.sectionId);
+        } else {
+          db.setStudentSectionAccess(
+            studentId,
+            selected.sectionId,
+            action === "open",
+            q.from.id
+          );
+        }
+      }
+
+      adminStates.delete(chat);
+
+      const status = action === "open" ? "🔓 WAA LA FURAY" :
+        action === "lock" ? "🔒 WAA LA QUFULAY" :
+        "🔄 AUTOMATIC AYA LAGU CELIYAY";
+
+      return send(chat,
+        "✅ <b>Hawsha waa la dhammeeyey!</b>\n\n" +
+        "Qaybta: " + escapeHTML(courseSections[selected.sectionId]) +
+        "\nXaaladda: " + status +
+        "\nArdayda la beddelay: " + selected.studentIds.length +
+        "\nID-yada: " + selected.studentIds.join(", ")
+      );
+    }
+
+    if (data.startsWith("adm_sa_section_")) {
+      if (!isAdmin(q.from.id)) return;
+
+      const sectionId = data.replace("adm_sa_section_", "");
+      if (!Object.prototype.hasOwnProperty.call(courseSections, sectionId)) {
+        return send(chat, "❌ Qaybtan lama helin.");
+      }
+
+      const selected = adminStates.get(chat);
+      if (!selected || selected.type !== "section_access_section") {
+        return send(chat, "❌ Xogtii ardayda way dhacday. Dib uga bilow Admin Panel.");
+      }
+
+      selected.sectionId = sectionId;
+      adminStates.set(chat, selected);
+
+      return send(chat,
+        "📚 Qaybta: " + escapeHTML(courseSections[sectionId]) +
+        "\n👥 Ardayda: " + selected.studentIds.length +
+        "\n\nDooro xaaladda aad rabto:",
+        {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "🔓 FUR QAYBTA", callback_data: "adm_sa_action_open" }],
+              [{ text: "🔒 QUFUL QAYBTA", callback_data: "adm_sa_action_lock" }],
+              [{ text: "🔄 AUTOMATIC", callback_data: "adm_sa_action_auto" }],
+              [{ text: "⬅️ Admin Panel", callback_data: "adm_panel" }]
+            ]
+          }
+        }
+      );
+    }
+
+    if (data === "adm_exam_pass") {
+      if (!isAdmin(q.from.id)) return;
+      return adminInput(chat, "exam_pass_student",
+        "🎓 GUDDINTA IMTIXAANKA\n\nGeli Telegram ID-ga ardayga aad rabto inaad gudbiso.");
+    }
+
+    if (data === "adm_quiz") {
+      if (!isAdmin(q.from.id)) return;
+
+      const buttons = Object.entries(courseSections).map(([id, name]) => [{
+        text: "📝 " + name,
+        callback_data: "adm_quiz_section_" + id
+      }]);
+
+      buttons.push([
+        { text: "⬅️ Admin Panel", callback_data: "adm_panel" }
+      ]);
+
+      return send(chat,
+        "📝 <b>MAAMULKA IMTIXAANNADA</b>\n\nDooro qaybta aad rabto inaad maamusho:",
+        { reply_markup: { inline_keyboard: buttons } }
+      );
+    }
+
+    if (data === "adm_exam_results") {
+      if (!isAdmin(q.from.id)) return;
+
+      const results = db.getAllSectionExamResults();
+
+      if (!results.length) {
+        return send(chat,
+          "📊 <b>NATIIJOOYINKA IMTIXAANNADA</b>\\n\\n" +
+          "Weli arday ma gelin imtixaan."
+        );
+      }
+
+      const lines = results.map((r, i) => {
+        const name = escapeHTML(r.first_name || "Arday");
+        const username = r.username
+          ? " (@" + escapeHTML(r.username) + ")"
+          : "";
+        const status = Number(r.passed) === 1
+          ? "✅ Gudbay"
+          : "❌ Dhacay";
+        const timestamp = Number(r.completed_at);
+        const date = timestamp
+          ? new Date(timestamp < 1000000000000
+              ? timestamp * 1000 : timestamp
+            ).toLocaleString("en-GB", { timeZone: "Africa/Mogadishu" })
+          : "—";
+
+        return (i + 1) + ". 👤 <b>" + name + "</b>" + username +
+          "\\n🆔 ID: <code>" + r.telegram_id + "</code>" +
+          "\\n📚 Qaybta: " + escapeHTML(r.section) +
+          "\\n🎯 Dhibcaha: <b>" + r.score + "/100</b>" +
+          "\\n📌 Natiijada: " + status +
+          "\\n📅 Taariikhda: " + date;
+      });
+
+      let message = "📊 <b>NATIIJOOYINKA IMTIXAANNADA</b>\\n\\n";
+      for (const line of lines) {
+        if ((message + line + "\\n\\n").length > 3500) {
+          await send(chat, message);
+          message = "";
+        }
+        message += line + "\\n\\n";
+      }
+
+      if (message) await send(chat, message);
+      return;
+    }
+
+    if (data === "adm_panel") {
+      if (!isAdmin(q.from.id)) return;
+      return showAdminPanel(chat);
+    }
+
+    // STUDENT EXAM: START
+    if (data.startsWith("exam_start_")) {
+      const studentId = q.from.id;
+      const sectionId = data.replace("exam_start_", "");
+      const section = courseSections[sectionId];
+
+      if (!section) return send(chat, "❌ Qaybtan lama helin.");
+
+      if (!db.hasAccess(studentId) && !isAdmin(studentId)) {
+        return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
+      }
+
+      if (!isAdmin(studentId) && !canAccessSection(studentId, sectionId)) {
+        return send(chat, "🔒 Weli ma aadan furin qaybtan.");
+      }
+
+      if (!isAdmin(studentId)) {
+        const status = getSectionExamStatus(studentId, section);
+
+        if (!status.ready) {
+          return send(chat,
+            "❌ Weli ma dhamaystirin dhammaan casharrada qaybtan.\n" +
+            "Casharrada kuu haray: " + status.remaining
+          );
+        }
+      }
+
+      const questions = db.getExamQuestions(section);
+
+      if (questions.length !== 20) {
+        return send(chat,
+          "❌ Imtixaankan weli diyaar ma aha.\n" +
+          "Waxaa ku jira " + questions.length + "/20 su'aalood.\n" +
+          "Fadlan la xiriir maamulka."
+        );
+      }
+
+      db.startExam(studentId, section);
+
+      const question = questions[0];
+      const options = [
+        question.option_a,
+        question.option_b,
+        question.option_c,
+        question.option_d
+      ];
+
+      const keyboard = options.map((option, i) => [{
+        text: String.fromCharCode(65 + i) + ". " + option,
+        callback_data: "exam_answer_0_" + i
+      }]);
+
+      return send(chat,
+        "📝 <b>IMTIXAANKA: " + escapeHTML(section) + "</b>\n\n" +
+        "Su'aasha 1/20\n\n" + escapeHTML(question.question) +
+        "\n\nDhibcaha guud: 100\nSu'aal kasta: 5 dhibcood",
+        { reply_markup: { inline_keyboard: keyboard } }
+      );
+    }
+
+    // STUDENT EXAM: ANSWERS
+    if (data.startsWith("exam_answer_")) {
+      const match = data.match(/^exam_answer_(\d+)_(\d)$/);
+
+      if (!match) return;
+
+      const studentId = q.from.id;
+      const questionIndex = Number(match[1]);
+      const choice = Number(match[2]);
+      const session = db.getExamSession(studentId);
+
+      if (!session) {
+        return send(chat, "❌ Ma lihid imtixaan socda. Dib u bilow imtixaanka.");
+      }
+
+      if (session.question_index !== questionIndex) {
+        return send(chat, "⚠️ Jawaabtan hore ayaa loo qabtay ama waqtigeedii wuu dhammaaday.");
+      }
+
+      if (choice < 0 || choice > 3) return;
+
+      const questions = db.getExamQuestions(session.section);
+
+      if (questions.length !== 20 || questionIndex >= 20) {
+        db.endExam(studentId);
+        return send(chat, "❌ Imtixaanka lama sii wadi karo. Fadlan la xiriir maamulka.");
+      }
+
+      const question = questions[questionIndex];
+      const correct = Number(question.correct_answer) === choice;
+      const score = session.score + (correct ? 5 : 0);
+      const nextIndex = questionIndex + 1;
+
+      if (nextIndex === 20) {
+        if (!isAdmin(studentId)) {
+          db.saveSectionExam(studentId, session.section, score);
+        }
+        db.endExam(studentId);
+
+        const sectionId = Object.keys(courseSections).find(
+          id => courseSections[id] === session.section
+        );
+
+        if (score > 50) {
+          return send(chat,
+            "🎉 <b>WAAD GUDBTAY!</b>\n\n" +
+            "Qaybta: " + escapeHTML(session.section) + "\n" +
+            "Dhibcahaaga: <b>" + score + "/100</b>\n\n" +
+            "Waxaad xaq u leedahay qaybta xigta.",
+            { reply_markup: { inline_keyboard: [[
+              { text: "📚 Eeg qaybaha koorsada", callback_data: "course_back" }
+            ]] } }
+          );
+        }
+
+        return send(chat,
+          "❌ <b>IMTIXAANKA WAAD KU DHACDAY</b>\n\n" +
+          "Qaybta: " + escapeHTML(session.section) + "\n" +
+          "Dhibcahaaga: <b>" + score + "/100</b>\n\n" +
+          "Waxaad u baahan tahay ugu yaraan 51 dhibcood. Waad ku celin kartaa imtixaanka.",
+          { reply_markup: { inline_keyboard: [[
+            { text: "🔄 Mar kale isku day", callback_data: "exam_start_" + sectionId }
+          ]] } }
+        );
+      }
+
+      db.updateExamSession(studentId, nextIndex, score);
+
+      const nextQuestion = questions[nextIndex];
+      const options = [
+        nextQuestion.option_a,
+        nextQuestion.option_b,
+        nextQuestion.option_c,
+        nextQuestion.option_d
+      ];
+
+      const keyboard = options.map((option, i) => [{
+        text: String.fromCharCode(65 + i) + ". " + option,
+        callback_data: "exam_answer_" + nextIndex + "_" + i
+      }]);
+
+      return send(chat,
+        (correct ? "✅ Jawaabtaadu waa sax!\n\n" : "❌ Jawaabtaadu waa khalad.\n\n") +
+        "📝 <b>Su'aasha " + (nextIndex + 1) + "/20</b>\n\n" +
+        escapeHTML(nextQuestion.question),
+        { reply_markup: { inline_keyboard: keyboard } }
+      );
+    }
+
     // ADMIN ONLY
     if (!isAdmin(q.from.id)) return;
+
+    if (data.startsWith("adm_quiz_add_")) {
+      const sectionId = data.replace("adm_quiz_add_", "");
+      const section = courseSections[sectionId];
+
+      if (!section) return send(chat, "❌ Qaybtan lama helin.");
+
+      const questions = db.getExamQuestions(section);
+
+      if (questions.length >= 20) {
+        return send(chat, "❌ Qaybtan waxay hore u leedahay 20 su'aalood.");
+      }
+
+      quizAdminStates.set(chat, {
+        section,
+        step: "question",
+        question: "",
+        options: []
+      });
+
+      return send(chat,
+        "➕ <b>KU DAR SU'AAL CUSUB</b>\n\n" +
+        "Qaybta: " + escapeHTML(section) +
+        "\nSu'aalaha hadda jira: " + questions.length + "/20" +
+        "\n\nGeli su'aasha koowaad.\n/cancel si aad uga noqoto."
+      );
+    }
+
+    if (data.startsWith("adm_quiz_section_")) {
+      const sectionId = data.replace("adm_quiz_section_", "");
+      const section = courseSections[sectionId];
+
+      if (!section) return send(chat, "❌ Qaybtan lama helin.");
+
+      const questions = db.getExamQuestions(section);
+      const buttons = [];
+
+      if (questions.length < 20) {
+        buttons.push([{
+          text: "➕ KU DAR SU'AAL",
+          callback_data: "adm_quiz_add_" + sectionId
+        }]);
+      }
+
+      questions.forEach((question, index) => {
+        buttons.push([{
+          text: "🗑️ Tirtir Q" + (index + 1) + " (ID: " + question.id + ")",
+          callback_data: "adm_quiz_delete_" + sectionId + "_" + question.id
+        }]);
+      });
+
+      buttons.push([
+        { text: "⬅️ Dib ugu noqo qaybaha", callback_data: "adm_quiz" }
+      ]);
+
+      const questionList = questions.map((question, index) =>
+        (index + 1) + ". " + escapeHTML(question.question)
+      ).join("\n\n");
+
+      return send(chat,
+        "📝 <b>" + section + "</b>\n\n" +
+        "Su'aalaha la geliyey: <b>" + questions.length + "/20</b>\n\n" +
+        (questions.length ? "<b>Liiska su'aalaha:</b>\n\n" + questionList : "Weli su'aalo laguma darin."),
+        { reply_markup: { inline_keyboard: buttons } }
+      );
+    }
+
+    if (data.startsWith("adm_quiz_delete_")) {
+      const match = data.match(/^adm_quiz_delete_(\d)_(\d+)$/);
+      if (!match) return send(chat, "❌ Aqoonsiga su'aasha ma saxna.");
+
+      const sectionId = match[1];
+      const questionId = Number(match[2]);
+      const section = courseSections[sectionId];
+
+      if (!section) return send(chat, "❌ Qaybtan lama helin.");
+
+      db.deleteExamQuestion(questionId);
+
+      const questions = db.getExamQuestions(section);
+      const buttons = [];
+
+      if (questions.length < 20) {
+        buttons.push([{
+          text: "➕ KU DAR SU'AAL",
+          callback_data: "adm_quiz_add_" + sectionId
+        }]);
+      }
+
+      questions.forEach((question, index) => {
+        buttons.push([{
+          text: "🗑️ Tirtir Q" + (index + 1) + " (ID: " + question.id + ")",
+          callback_data: "adm_quiz_delete_" + sectionId + "_" + question.id
+        }]);
+      });
+
+      buttons.push([
+        { text: "⬅️ Dib ugu noqo qaybaha", callback_data: "adm_quiz" }
+      ]);
+
+      return send(chat,
+        "✅ Su'aasha waa la tirtiray.\n\n" +
+        "<b>" + section + "</b>\n" +
+        "Su'aalaha hadda jira: <b>" + questions.length + "/20</b>",
+        { reply_markup: { inline_keyboard: buttons } }
+      );
+    }
 
     if (data === "lesson_admin") {
       return send(chat,
@@ -706,6 +1598,39 @@ async function handle(update) {
 
     if (data === "adm_stats") {
       return showStats(chat);
+    }
+
+    // ADMIN APPROVE SECTION EXAM
+    if (data.startsWith("adm_exam_approve_")) {
+      const match = data.match(/^adm_exam_approve_(\d+)_(\d)$/);
+
+      if (!match) {
+        return send(chat, "❌ Xogta qaybta sax ma aha.");
+      }
+
+      const studentId = Number(match[1]);
+      const sectionId = match[2];
+      const section = courseSections[sectionId];
+
+      if (!section || !db.getStudent(studentId)) {
+        return send(chat, "❌ Ardayga ama qaybta lama helin.");
+      }
+
+      db.adminApproveExam(studentId, section, q.from.id);
+
+      await send(studentId,
+        "🎓 <b>OGGOLAANSHO MAAMUL</b>\n\n" +
+        "Maamulka ayaa kuu oggolaaday inaad gudubto:\n" +
+        escapeHTML(section) +
+        "\n\nWaxaad sii wadan kartaa qaybta xigta."
+      );
+
+      return send(chat,
+        "✅ Ardayga waa la gudbiyey.\n\n" +
+        "Telegram ID: " + studentId +
+        "\nQaybta: " + escapeHTML(section) +
+        "\nOggolaanshaha Admin-ka waa la kaydiyey."
+      );
     }
 
     // APPROVE PAYMENT

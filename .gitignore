@@ -6,3 +6,16 @@ getid.js0
 
 academy.db
 academy.db-journal
+
+# Backup files
+*.bak
+*.backup
+*.backup.js
+*.before-*.js
+*.jx
+
+# SQLite files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
