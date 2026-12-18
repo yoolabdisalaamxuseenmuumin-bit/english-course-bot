@@ -17,6 +17,17 @@ pool.on("error", error => {
   console.error("Neon database pool error:", error.message);
 });
 
+async function initDatabase() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const schema = fs.readFileSync(
+    path.join(__dirname, "schema-neon.sql"),
+    "utf8"
+  );
+  await pool.query(schema);
+  console.log("PostgreSQL tables ready.");
+}
+
 function now() {
   return Math.floor(Date.now() / 1000);
 }
@@ -444,6 +455,7 @@ async function clearStudentSectionAccess(studentId, sectionId) {
 }
 
 module.exports = {
+  initDatabase,
   pool,
   getStudent,
   setAccess,

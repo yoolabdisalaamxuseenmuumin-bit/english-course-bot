@@ -1883,6 +1883,8 @@ async function start() {
     return;
   }
 
+  await db.initDatabase();
+
   console.log("English Somali Academy Bot is running...");
 
   await membershipCheck();
