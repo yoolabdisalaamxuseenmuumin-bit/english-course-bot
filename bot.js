@@ -1826,7 +1826,8 @@ async function membershipCheck() {
       }
     }
   } catch (error) {
-    console.log("Membership check error:", error.message);
+    console.error("Membership check error:", error);
+    console.error("Error details:", error.code, error.stack);
   } finally {
     checking = false;
   }
