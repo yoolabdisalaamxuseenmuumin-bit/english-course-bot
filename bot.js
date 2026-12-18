@@ -80,14 +80,19 @@ async function createInvite() {
 }
 async function sendStudentInvite(id, link) {
   return send(id,
-    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n\n" +
-    "🎉 Hambalyo! Xubinnimadaada waa la ansixiyey.\n\n" +
-    "📅 Muddada: 30 maalmood\n\n" +
-    "🔗 Private Channel:\n" +
-    link +
-    "\n\n" +
-    "📚 Riix badhanka hoose si aad u bilowdo koorsadaada.\n" +
-    "Waxbarashadaada waxay ka bilaabanaysaa START HERE.",
+    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\\n" +
+    "━━━━━━━━━━━━━━━━━━\\n\\n" +
+    "🎉 <b>HAMBALYO! SOO DHAWOW!</b>\\n\\n" +
+    "Lacag-bixintaada waa la ansixiyey, xubinnimadaaduna waa firfircoon tahay.\\n\\n" +
+    "📋 <b>XUBINNIMADAADA</b>\\n" +
+    "📅 Muddada: <b>30 maalmood</b>\\n" +
+    "🔐 Gelitaanka: Private Channel\\n\\n" +
+    "🔗 <b>LINK-GA CHANNEL-KA</b>\\n" +
+    link + "\\n\\n" +
+    "━━━━━━━━━━━━━━━━━━\\n" +
+    "📚 <b>WAXBARASHADAADA HALKAN AYAY KA BILAABANAYSAA!</b>\\n\\n" +
+    "Riix badhanka hoose si aad u aragto dhammaan qaybaha koorsadaada.\\n" +
+    "Guul ayaan kuu rajaynaynaa! 🌟",
     {
       reply_markup: {
         inline_keyboard: [
@@ -578,9 +583,21 @@ async function showCourseSections(chat, studentPreview = false) {
   const completedMap = new Map();
   const accessMap = new Map();
 
-  for (const [id, name] of entries) {
-    const adminView = isAdmin(studentId) && !studentPreview;
+  const descriptions = {
+    "0": "Hagaha ardayga iyo sida koorsada loo isticmaalo.",
+    "1": "Barashada English-ka heerka bilowga.",
+    "2": "Kordhi erayada iyo xirfadahaaga English-ka.",
+    "3": "Horumari fahamka iyo hadalka English-ka.",
+    "4": "Gaadh heer sare oo English ah.",
+    "5": "Xirfadaha English-ka heerka sare.",
+    "6": "Baro naxwaha English-ka oo dhammaystiran.",
+    "7": "Ku tababar hadalka iyo dhegeysiga.",
+    "8": "Layliyo iyo imtixaannada koorsada."
+  };
 
+  const adminView = isAdmin(studentId) && !studentPreview;
+
+  for (const [id, name] of entries) {
     if (adminView) {
       buttons.push([{
         text: "📚 " + name,
@@ -589,77 +606,116 @@ async function showCourseSections(chat, studentPreview = false) {
       continue;
     }
 
-    const manualAccess = await db.getStudentSectionAccess(
-      studentId, id
-    );
-
+    const manualAccess = await db.getStudentSectionAccess(studentId, id);
     const completed = await isSectionCompleted(studentId, name);
     const accessible = await canAccessSection(studentId, id);
 
     completedMap.set(id, completed);
     accessMap.set(id, accessible);
 
-    let label;
+    let icon;
+    let status;
 
     if (manualAccess) {
-      label = Number(manualAccess.is_open) === 1
-        ? "🔓 ADMIN-KA WUU FURAY: " + name
-        : "🔒 ADMIN-KU WUU XIRAY: " + name;
+      if (Number(manualAccess.is_open) === 1) {
+        icon = "🔓";
+        status = "Maamulku wuu furay";
+      } else {
+        icon = "🔒";
+        status = "Maamulku wuu xiray";
+      }
     } else if (completed) {
-      label = "✅ WAA LA DHAMMEEYEY: " + name;
+      icon = "✅";
+      status = "Waa la dhammaystiray";
     } else if (accessible) {
-      label = "📍 HALKAN AYAAD JOOGTAA: " + name;
+      icon = "🟢";
+      status = "Hadda waad bilaabi kartaa";
     } else {
-      label = "🔒 QUFUL: " + name;
+      icon = "🔒";
+      status = "Weli way xiran tahay";
     }
 
     buttons.push([{
-      text: label,
+      text: icon + " " + name,
       callback_data: "course_sec_" + id
     }]);
   }
 
-  const adminView = isAdmin(studentId) && !studentPreview;
-
-  const completedSections = adminView
-    ? 0
-    : [...completedMap.values()].filter(Boolean).length;
-
-  const totalSections = entries.length;
-  const progress = adminView
-    ? 0
-    : Math.round((completedSections / totalSections) * 100);
-
-  const progressBar =
-    "🟦".repeat(Math.floor(progress / 10)) +
-    "⬜".repeat(10 - Math.floor(progress / 10));
-
-  let currentSection = null;
-
-  if (!adminView) {
-    currentSection = entries.find(([id]) =>
-      !completedMap.get(id) && accessMap.get(id)
+  if (adminView) {
+    return send(chat,
+      "🔐 <b>ADMIN DASHBOARD</b>\n" +
+      "━━━━━━━━━━━━━━━━━━\n\n" +
+      "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+      "Maamul qaybaha iyo casharrada koorsada.",
+      { reply_markup: { inline_keyboard: buttons } }
     );
   }
 
-  const dashboard = adminView
-    ? "🔐 <b>ADMIN DASHBOARD</b>\n\n" +
-      "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
-      "📚 Maamul qaybaha iyo casharrada koorsada."
-    : "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
-      "━━━━━━━━━━━━━━━━━━\n" +
-      "🌟 <b>SOO DHAWOOW ARDAY!</b>\n" +
-      "Safarkaaga barashada English-ka halkan ayuu ka bilaabmaa.\n\n" +
-      "📊 <b>HORUMARKAAGA GUUD</b>\n" +
-      "🏆 Qaybaha la dhammaystay: " +
-      completedSections + " / " + totalSections + "\n" +
-      progressBar + " " + progress + "%\n\n" +
-      (currentSection
-        ? "📍 <b>QAYBTA AAD JOOGTO</b>\n" +
-          currentSection[1] + "\n\n"
-        : "🎉 <b>DHAMMAAN BAHA WAAD DHAMMAYSAY!</b>\n\n") +
-      "📚 <b>DOORO QAYBTA AAD RABTO</b>\n" +
-      "━━━━━━━━━━━━━━━━━━";
+  const completedSections =
+    [...completedMap.values()].filter(Boolean).length;
+  const totalSections = entries.length;
+  const progress = Math.round(
+    (completedSections / totalSections) * 100
+  );
+
+  const filled = Math.floor(progress / 10);
+  const progressBar =
+    "🟦".repeat(filled) + "⬜".repeat(10 - filled);
+
+  const currentSection = entries.find(([id]) =>
+    !completedMap.get(id) && accessMap.get(id)
+  );
+
+  let sectionDetails = "";
+
+  for (const [id, name] of entries) {
+    const manualAccess = await db.getStudentSectionAccess(studentId, id);
+    const completed = completedMap.get(id);
+    const accessible = accessMap.get(id);
+
+    let icon;
+    let status;
+
+    if (manualAccess) {
+      icon = Number(manualAccess.is_open) === 1 ? "🔓" : "🔒";
+      status = Number(manualAccess.is_open) === 1
+        ? "Maamulku wuu furay"
+        : "Maamulku wuu xiray";
+    } else if (completed) {
+      icon = "✅";
+      status = "Waa la dhammaystiray";
+    } else if (accessible) {
+      icon = "🟢";
+      status = "Hadda waad bilaabi kartaa";
+    } else {
+      icon = "🔒";
+      status = "Weli way xiran tahay";
+    }
+
+    sectionDetails +=
+      icon + " <b>" + escapeHTML(name) + "</b>\n" +
+      "<i>" + escapeHTML(descriptions[id] || "") + "</i>\n" +
+      "<i>" + status + "</i>\n\n";
+  }
+
+  const dashboard =
+    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    "🌟 <b>KU SOO DHAWOOW KOORSADAADA!</b>\n" +
+    "Safarkaaga barashada English-ka halkan ayuu ka bilaabmaa.\n\n" +
+    "📊 <b>HORUMARKAAGA</b>\n" +
+    "🏆 Qaybaha la dhammaystiray: " +
+    completedSections + " / " + totalSections + "\n" +
+    progressBar + " " + progress + "%\n\n" +
+    (currentSection
+      ? "📍 <b>QAYBTAADA HADDAN</b>\n" +
+        escapeHTML(currentSection[1]) + "\n\n"
+      : "🎉 <b>HAMBALYO! DHAMMAAN QAYBAHA WAAD DHAMMAYSAY.</b>\n\n") +
+    "━━━━━━━━━━━━━━━━━━\n" +
+    "📚 <b>DHAMMAAN QAYBAHA KOORSADA</b>\n\n" +
+    sectionDetails +
+    "👇 <b>Taabo qaybta aad rabto.</b>\n" +
+    "Qaybaha 🔒 xiran waxay furmayaan marka aad dhammaystirto qaybta kaa horraysa.";
 
   return send(chat, dashboard, {
     reply_markup: { inline_keyboard: buttons }
@@ -1074,7 +1130,7 @@ if (data === "course_start") {
     return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
   }
 
-  return showSectionLessons(chat, "0");
+  return showCourseSections(chat);
 }
     if (data === "course") {
       return send(chat,
