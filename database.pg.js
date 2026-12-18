@@ -155,6 +155,20 @@ async function hasPendingPayment(id) {
   return result.rowCount > 0;
 }
 
+async function getPendingPayments() {
+  const result = await pool.query(`
+    SELECT DISTINCT ON (p.telegram_id)
+      p.id, p.telegram_id, p.amount, p.created_at,
+      s.first_name, s.username
+    FROM payments p
+    LEFT JOIN students s ON s.telegram_id = p.telegram_id
+    WHERE p.status = 'pending'
+    ORDER BY p.telegram_id, p.id DESC
+    LIMIT 30
+  `);
+  return result.rows;
+}
+
 async function countPayments(status) {
   const result = await pool.query(
     "SELECT COUNT(*) AS total FROM payments WHERE status = $1",
@@ -218,7 +232,11 @@ async function addLesson(data) {
     await client.query("COMMIT");
     return {
       changes: 1,
-      lastInsertRowid: Number(result.rows[0].id)
+      lastInsertRowid: Number(result.rows[0].id),
+      section: data.section,
+      lesson_number: Number(numberResult.rows[0].next_number),
+      title_en: data.title_en,
+      title_so: data.title_so
     };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -433,6 +451,7 @@ module.exports = {
   hasAccess,
   getExpired,
   getStudents,
+  getPendingPayments,
   savePayment,
   approvePayment,
   rejectPayment,

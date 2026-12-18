@@ -140,10 +140,7 @@ async function handleLessonAdmin(msg, db, send, states) {
     delete draft.vocabulary_lines;
 
     try {
-      await db.addLesson(draft);
-
-      const lessons = await db.getLessons(draft.section);
-      const lesson = lessons[lessons.length - 1];
+      const lesson = await db.addLesson(draft);
 
       drafts.delete(chat);
       states.delete(chat);
@@ -157,9 +154,10 @@ async function handleLessonAdmin(msg, db, send, states) {
         "\n📖 Erayada muhiimka ah: " + draft.vocabulary.length +
         "\n\n✅ Video-ga iyo xogtiisa waa la kaydiyey."
       );
-    } catch (error) {
-      console.log("Lesson save error:", error.message);
-      await send(chat, "❌ Casharka lama kaydin. Hubi database-ka.");
+        } catch (error) {
+      console.error("LESSON SAVE FULL ERROR:", error);
+      console.error("LESSON SAVE STACK:", error.stack);
+      await send(chat, "❌ Casharka lama kaydin. Admin-ka ha eego logs-ka server-ka.");
     }
 
     return true;

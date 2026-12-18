@@ -142,6 +142,9 @@ async function showAdminPanel(chat) {
             { text: "👥 Liiska ardayda", callback_data: "adm_list" }
           ],
           [
+            { text: "💳 Codsiyada Lacag-bixinta", callback_data: "adm_payments" }
+          ],
+          [
             { text: "📊 Tirakoob", callback_data: "adm_stats" }
           ],
           [
@@ -479,6 +482,7 @@ async function showStats(chat) {
   const accessResults = await Promise.all(
     students.map(s => db.hasAccess(s.telegram_id))
   );
+
   const active = accessResults.filter(Boolean).length;
   const pending = await db.countPayments("pending");
   const approved = await db.countPayments("approved");
@@ -486,12 +490,11 @@ async function showStats(chat) {
   return send(chat,
     "📊 <b>ACADEMY STATISTICS</b>\n\n" +
     "👥 Ardayda diiwaangashan: " + students.length +
-    "\n✅ Xubnaha firfircoon: " + active.length +
-    "\n⏳ Codsiyada sugaya: " + pending.total +
-    "\n💰 Lacag-bixinnada la ansixiyey: " + approved.total
+    "\n✅ Xubnaha firfircoon: " + active +
+    "\n⏳ Codsiyada sugaya: " + pending +
+    "\n💰 Lacag-bixinnada la ansixiyey: " + approved
   );
 }
-
 
 const courseSections = {
   "0": "START HERE – Student Guide",
@@ -1658,11 +1661,50 @@ if (data.startsWith("complete_lesson_")) {
         "🔍 Geli Telegram ID-ga ardayga.");
     }
 
+    if (data === "adm_payments") {
+      if (!isAdmin(q.from.id)) return;
+
+      const payments = await db.getPendingPayments();
+
+      if (!payments.length) {
+        return send(chat, "✅ Ma jiraan codsiyo lacag-bixin oo sugaya.");
+      }
+
+      let message = "💳 <b>CODSIYADA LACAG-BIXINTA SUGAYA</b>\n\n";
+      const keyboard = [];
+
+      for (const payment of payments) {
+        message +=
+          "👤 " + (payment.first_name || "Arday") +
+          "\n🆔 ID: " + payment.telegram_id +
+          "\n💰 Lacag: $" + payment.amount +
+          "\n📅 Waqtiga: " + payment.created_at +
+          "\n━━━━━━━━━━━━━━\n";
+
+        keyboard.push([
+          {
+            text: "✅ Ansixi " + payment.telegram_id,
+            callback_data: "approve_" + payment.telegram_id
+          },
+          {
+            text: "❌ Diid " + payment.telegram_id,
+            callback_data: "reject_" + payment.telegram_id
+          }
+        ]);
+      }
+
+      return send(chat, message, {
+        reply_markup: { inline_keyboard: keyboard }
+      });
+    }
+
     if (data === "adm_list") {
+      if (!isAdmin(q.from.id)) return;
       return showStudents(chat);
     }
 
     if (data === "adm_stats") {
+      if (!isAdmin(q.from.id)) return;
       return showStats(chat);
     }
 
@@ -1701,6 +1743,7 @@ if (data.startsWith("complete_lesson_")) {
 
     // APPROVE PAYMENT
     if (data.startsWith("approve_")) {
+      if (!isAdmin(q.from.id)) return;
       const student = Number(data.split("_")[1]);
 
       const pending = await db.hasPendingPayment(student);
@@ -1728,6 +1771,7 @@ if (data.startsWith("complete_lesson_")) {
 
     // REJECT PAYMENT
     if (data.startsWith("reject_")) {
+      if (!isAdmin(q.from.id)) return;
       const student = Number(data.split("_")[1]);
 
       const pending = await db.hasPendingPayment(student);
