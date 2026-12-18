@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const express = require("express");
 const app = express();
-const db = require("./database");
+const db = require("./database.pg");
 const { handleLessonAdmin } = require("./lesson-admin");
 app.use(express.static("public"));
 
@@ -214,23 +214,23 @@ async function handleQuizAdminMessage(chat, text) {
       return send(chat, "❌ Geli A, B, C ama D.");
     }
 
-    const questions = db.getExamQuestions(state.section);
+    const questions = await db.getExamQuestions(state.section);
 
     if (questions.length >= 20) {
       quizAdminStates.delete(chat);
       return send(chat, "❌ Qaybtan waxay hore u leedahay 20 su'aalood.");
     }
 
-    db.addExamQuestion({
-      section: state.section,
-      question: state.question,
-      options: state.options,
-      answer: answerIndex
-    });
+    await db.addExamQuestion(
+      state.section,
+      state.question,
+      ...state.options,
+      answerIndex
+    );
 
     quizAdminStates.delete(chat);
 
-    const total = db.getExamQuestions(state.section).length;
+    const total = (await db.getExamQuestions(state.section)).length;
 
     return send(chat,
       "✅ <b>SU'AASHA WAA LA KAYDIYAY!</b>\n\n" +
@@ -298,10 +298,11 @@ async function handleAdminMessage(msg) {
       return send(chat, "❌ ID-yada si sax ah u geli. Tusaale: 123456789, 987654321");
     }
 
-    const validStudents = ids.filter(id => db.getStudent(id));
+    const studentRecords = await Promise.all(ids.map(id => db.getStudent(id)));
+    const validStudents = ids.filter((id, index) => studentRecords[index]);
 
     if (validStudents.length !== ids.length) {
-      const missing = ids.filter(id => !db.getStudent(id));
+      const missing = ids.filter((id, index) => !studentRecords[index]);
       return send(chat,
         "❌ Ardaydan database-ka lagama helin: " + missing.join(", ") +
         "\nFadlan sax ID-yada oo mar kale isku day.");
@@ -334,7 +335,7 @@ async function handleAdminMessage(msg) {
       return send(chat, "❌ Telegram ID sax ah geli.");
     }
 
-    const student = db.getStudent(id);
+    const student = await db.getStudent(id);
     if (!student) {
       return send(chat, "❌ Ardaygan database-ka lagama helin.");
     }
@@ -364,7 +365,7 @@ async function handleAdminMessage(msg) {
       return send(chat, "❌ Link lama samayn: " + invite.description);
     }
 
-    const until = db.setAccess(id, "", "", 3, "free");
+    const until = await db.setAccess(id, "", "", 3, "free");
     await sendStudentInvite(id, invite.result.invite_link);
 
     return send(chat,
@@ -387,8 +388,8 @@ async function handleAdminMessage(msg) {
         "❌ Xog khaldan. Tusaale ahaan geli:\n123456789 30");
     }
 
-    const old = db.getStudent(id);
-    const until = db.setAccess(
+    const old = await db.getStudent(id);
+    const until = await db.setAccess(
       id,
       old?.first_name || "",
       old?.username || "",
@@ -416,7 +417,7 @@ async function handleAdminMessage(msg) {
       return send(chat, "❌ Telegram ID sax ah geli.");
     }
 
-    db.revokeAccess(id);
+    await db.revokeAccess(id);
     const result = await removeFromChannel(id);
 
     return send(chat,
@@ -432,7 +433,7 @@ async function handleAdminMessage(msg) {
       return send(chat, "❌ Telegram ID sax ah geli.");
     }
 
-    const student = db.getStudent(id);
+    const student = await db.getStudent(id);
     if (!student) {
       return send(chat, "Ardaygan xogtiisa database-ka lagama helin.");
     }
@@ -453,7 +454,7 @@ async function handleAdminMessage(msg) {
 }
 
 async function showStudents(chat) {
-  const students = db.getStudents().slice(0, 30);
+  const students = (await db.getStudents()).slice(0, 30);
 
   if (!students.length) {
     return send(chat, "Weli arday lama diiwaangelin.");
@@ -474,15 +475,13 @@ async function showStudents(chat) {
 }
 
 async function showStats(chat) {
-  const students = db.getStudents();
-  const active = students.filter(s => db.hasAccess(s.telegram_id));
-  const pending = db.db.prepare(
-    "SELECT COUNT(*) AS total FROM payments WHERE status='pending'"
-  ).get();
-
-  const approved = db.db.prepare(
-    "SELECT COUNT(*) AS total FROM payments WHERE status='approved'"
-  ).get();
+  const students = await db.getStudents();
+  const accessResults = await Promise.all(
+    students.map(s => db.hasAccess(s.telegram_id))
+  );
+  const active = accessResults.filter(Boolean).length;
+  const pending = await db.countPayments("pending");
+  const approved = await db.countPayments("approved");
 
   return send(chat,
     "📊 <b>ACADEMY STATISTICS</b>\n\n" +
@@ -513,12 +512,14 @@ function escapeHTML(value) {
   })[c]);
 }
 
-function canAccessSection(studentId, sectionId) {
+async function canAccessSection(studentId, sectionId) {
   const id = Number(sectionId);
 
   if (!Number.isInteger(id) || id < 0 || id > 8) return false;
 
-  const manualAccess = db.getStudentSectionAccess(studentId, String(id));
+  const manualAccess = await db.getStudentSectionAccess(
+    studentId, String(id)
+  );
 
   if (manualAccess) {
     return Number(manualAccess.is_open) === 1;
@@ -529,82 +530,116 @@ function canAccessSection(studentId, sectionId) {
   const previousSection = courseSections[String(id - 1)];
   if (!previousSection) return false;
 
-  const lessons = db.getLessons(previousSection);
-
+  const lessons = await db.getLessons(previousSection);
   if (!lessons.length) return false;
 
-  const allCompleted = lessons.every(lesson =>
-    db.isLessonCompleted(studentId, lesson.id)
+  const completionResults = await Promise.all(
+    lessons.map(lesson =>
+      db.isLessonCompleted(studentId, lesson.id)
+    )
   );
 
-  if (!allCompleted) return false;
+  if (!completionResults.every(Boolean)) return false;
 
-  return db.hasPassedSectionExam(studentId, previousSection) ||
-    db.hasAdminExamApproval(studentId, previousSection);
+  const passed = await db.hasPassedSectionExam(
+    studentId, previousSection
+  );
+
+  if (passed) return true;
+
+  return await db.hasAdminExamApproval(studentId, previousSection);
 }
 
-function isSectionCompleted(studentId, section) {
-  const lessons = db.getLessons(section);
-
+async function isSectionCompleted(studentId, section) {
+  const lessons = await db.getLessons(section);
   if (!lessons.length) return false;
 
-  const allCompleted = lessons.every(lesson =>
-    db.isLessonCompleted(studentId, lesson.id)
+  const completionResults = await Promise.all(
+    lessons.map(lesson =>
+      db.isLessonCompleted(studentId, lesson.id)
+    )
   );
 
-  if (!allCompleted) return false;
+  if (!completionResults.every(Boolean)) return false;
 
-  return db.hasPassedSectionExam(studentId, section) ||
-    db.hasAdminExamApproval(studentId, section);
+  const passed = await db.hasPassedSectionExam(studentId, section);
+  if (passed) return true;
+
+  return await db.hasAdminExamApproval(studentId, section);
 }
 
 async function showCourseSections(chat, studentPreview = false) {
   const studentId = Number(chat);
+  const entries = Object.entries(courseSections);
+  const buttons = [];
+  const completedMap = new Map();
+  const accessMap = new Map();
 
-  const buttons = Object.entries(courseSections).map(([id, name]) => {
-    let label;
+  for (const [id, name] of entries) {
+    const adminView = isAdmin(studentId) && !studentPreview;
 
-    if ((isAdmin(studentId) && !studentPreview)) {
-      label = "📚 " + name;
-    } else {
-      const manualAccess = db.getStudentSectionAccess(studentId, id);
-
-      if (manualAccess) {
-        label = Number(manualAccess.is_open) === 1
-          ? "🔓 ADMIN-KA WUU FURAY: " + name
-          : "🔒 ADMIN-KU WUU XIRAY: " + name;
-      } else if (isSectionCompleted(studentId, name)) {
-        label = "✅ WAA LA DHAMMEEYEY: " + name;
-      } else if (canAccessSection(studentId, id)) {
-        label = "📍 HALKAN AYAAD JOOGTAA: " + name;
-      } else {
-        label = "🔒 QUFUL: " + name;
-      }
+    if (adminView) {
+      buttons.push([{
+        text: "📚 " + name,
+        callback_data: "course_sec_" + id
+      }]);
+      continue;
     }
 
-    return [{
+    const manualAccess = await db.getStudentSectionAccess(
+      studentId, id
+    );
+
+    const completed = await isSectionCompleted(studentId, name);
+    const accessible = await canAccessSection(studentId, id);
+
+    completedMap.set(id, completed);
+    accessMap.set(id, accessible);
+
+    let label;
+
+    if (manualAccess) {
+      label = Number(manualAccess.is_open) === 1
+        ? "🔓 ADMIN-KA WUU FURAY: " + name
+        : "🔒 ADMIN-KU WUU XIRAY: " + name;
+    } else if (completed) {
+      label = "✅ WAA LA DHAMMEEYEY: " + name;
+    } else if (accessible) {
+      label = "📍 HALKAN AYAAD JOOGTAA: " + name;
+    } else {
+      label = "🔒 QUFUL: " + name;
+    }
+
+    buttons.push([{
       text: label,
       callback_data: "course_sec_" + id
-    }];
-  });
+    }]);
+  }
 
-  const completedSections = Object.entries(courseSections)
-    .filter(([id, name]) => isSectionCompleted(studentId, name)).length;
+  const adminView = isAdmin(studentId) && !studentPreview;
 
-  const totalSections = Object.keys(courseSections).length;
-  const progress = Math.round((completedSections / totalSections) * 100);
+  const completedSections = adminView
+    ? 0
+    : [...completedMap.values()].filter(Boolean).length;
+
+  const totalSections = entries.length;
+  const progress = adminView
+    ? 0
+    : Math.round((completedSections / totalSections) * 100);
 
   const progressBar =
     "🟦".repeat(Math.floor(progress / 10)) +
     "⬜".repeat(10 - Math.floor(progress / 10));
 
-  const currentSection = Object.entries(courseSections)
-    .find(([id, name]) =>
-      !isSectionCompleted(studentId, name) &&
-      canAccessSection(studentId, id)
-    );
+  let currentSection = null;
 
-  const dashboard = (isAdmin(studentId) && !studentPreview)
+  if (!adminView) {
+    currentSection = entries.find(([id]) =>
+      !completedMap.get(id) && accessMap.get(id)
+    );
+  }
+
+  const dashboard = adminView
     ? "🔐 <b>ADMIN DASHBOARD</b>\n\n" +
       "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
       "📚 Maamul qaybaha iyo casharrada koorsada."
@@ -619,7 +654,7 @@ async function showCourseSections(chat, studentPreview = false) {
       (currentSection
         ? "📍 <b>QAYBTA AAD JOOGTO</b>\n" +
           currentSection[1] + "\n\n"
-        : "🎉 <b>DHAMMAAN QAYBAHA WAAD DHAMMAYSAY!</b>\n\n") +
+        : "🎉 <b>DHAMMAAN BAHA WAAD DHAMMAYSAY!</b>\n\n") +
       "📚 <b>DOORO QAYBTA AAD RABTO</b>\n" +
       "━━━━━━━━━━━━━━━━━━";
 
@@ -634,15 +669,15 @@ async function showSectionLessons(chat, sectionId) {
 
   const studentId = Number(chat);
 
-  if (!isAdmin(studentId) && !canAccessSection(studentId, sectionId)) {
+  if (!isAdmin(studentId) && !(await canAccessSection(studentId, sectionId))) {
     return send(chat,
-      "🔒 <b>QAYBTAN WELI MA GAARIN</b>\\n\\n" +
-      "Weli ma aadan gaarin qaybtan. Fadlan marka hore dhammee casharrada iyo imtixaanka qaybta kaa horraysa. Markaas qaybta xigta ayaa kuu furmaysa.\\n\\n" +
+      "🔒 <b>QAYBTAN WELI MA GAARIN</b>\n\n" +
+      "Weli ma aadan gaarin qaybtan. Fadlan marka hore dhammee casharrada iyo imtixaanka qaybta kaa horraysa. Markaas qaybta xigta ayaa kuu furmaysa.\n\n" +
       "📚 Guul ayaan kuu rajaynaynaa!"
     );
   }
 
-  const lessons = db.getLessons(section);
+  const lessons = await db.getLessons(section);
 
   if (!lessons.length) {
     return send(chat,
@@ -651,15 +686,23 @@ async function showSectionLessons(chat, sectionId) {
     );
   }
 
-  const completedCount = lessons.filter(lesson =>
-    db.isLessonCompleted(studentId, lesson.id)
-  ).length;
+  const completionResults = await Promise.all(
+    lessons.map(lesson => db.isLessonCompleted(studentId, lesson.id))
+  );
 
+  const completedMap = new Map(
+    lessons.map((lesson, index) => [
+      Number(lesson.id),
+      completionResults[index]
+    ])
+  );
+
+  const completedCount = completionResults.filter(Boolean).length;
   const remainingCount = lessons.length - completedCount;
-  const examStatus = getSectionExamStatus(studentId, section);
+  const examStatus = await getSectionExamStatus(studentId, section);
 
   const buttons = lessons.map(lesson => {
-    const completed = db.isLessonCompleted(studentId, lesson.id);
+    const completed = completedMap.get(Number(lesson.id));
 
     return [{
       text: (completed ? "✅ " : "▶️ ") +
@@ -694,7 +737,8 @@ async function showSectionLessons(chat, sectionId) {
 }
 
 async function sendCourseLesson(chat, lessonId) {
-  const lesson = db.getAllLessons().find(
+  const allLessons = await db.getAllLessons();
+  const lesson = allLessons.find(
     item => Number(item.id) === Number(lessonId)
   );
 
@@ -706,20 +750,34 @@ async function sendCourseLesson(chat, lessonId) {
     const sectionEntry = Object.entries(courseSections)
       .find(([id, name]) => name === lesson.section);
 
-    if (!sectionEntry || !canAccessSection(studentId, sectionEntry[0])) {
+    if (
+      !sectionEntry ||
+      !(await canAccessSection(studentId, sectionEntry[0]))
+    ) {
       return send(chat, "🔒 Qaybtan weli kuu ma furna.");
     }
 
-    const earlierLessons = db.getLessons(lesson.section)
-      .filter(item => Number(item.lesson_number) < Number(lesson.lesson_number));
+    const sectionLessons = await db.getLessons(lesson.section);
 
-    const unfinished = earlierLessons.find(item =>
-      !db.isLessonCompleted(studentId, item.id)
+    const earlierLessons = sectionLessons.filter(
+      item => Number(item.lesson_number) < Number(lesson.lesson_number)
     );
 
-    if (unfinished) {
+    const completionResults = await Promise.all(
+      earlierLessons.map(item =>
+        db.isLessonCompleted(studentId, item.id)
+      )
+    );
+
+    const unfinishedIndex = completionResults.findIndex(
+      completed => !completed
+    );
+
+    if (unfinishedIndex !== -1) {
+      const unfinished = earlierLessons[unfinishedIndex];
+
       return send(chat,
-        "🔒 <b>Casharrada waa inaad u raacdaa kala horreyntooda.</b>\\n\\n" +
+        "🔒 <b>Casharrada waa inaad u raacdaa kala horreyntooda.</b>\n\n" +
         "Marka hore dhammee Lesson " + unfinished.lesson_number + "."
       );
     }
@@ -790,15 +848,21 @@ async function sendCourseLesson(chat, lessonId) {
   );
 }
 
-function getSectionExamStatus(studentId, section) {
-  const lessons = db.getLessons(section);
+async function getSectionExamStatus(studentId, section) {
+  const lessons = await db.getLessons(section);
 
   if (!lessons.length) {
     return { ready: false, remaining: 0 };
   }
 
-  const remaining = lessons.filter(lesson =>
-    !db.isLessonCompleted(studentId, lesson.id)
+  const completionResults = await Promise.all(
+    lessons.map(lesson =>
+      db.isLessonCompleted(studentId, lesson.id)
+    )
+  );
+
+  const remaining = completionResults.filter(
+    completed => !completed
   ).length;
 
   return {
@@ -815,7 +879,7 @@ async function handle(update) {
 
     if (String(request.chat.id) !== String(CHANNEL)) return;
 
-    if (db.hasAccess(id)) {
+    if (await db.hasAccess(id)) {
       const result = await telegram("approveChatJoinRequest", {
         chat_id: CHANNEL,
         user_id: id
@@ -895,7 +959,7 @@ async function handle(update) {
 
     // STUDENT COURSES
     if (msg.text === "/courses") {
-      if (!db.hasAccess(user.id) && !isAdmin(user.id)) {
+      if (!(await db.hasAccess(user.id)) && !isAdmin(user.id)) {
         return send(chat, "❌ Koorsada waxaa geli kara ardayda xubinnimadoodu firfircoon tahay.");
       }
       return showCourseSections(chat);
@@ -910,9 +974,9 @@ async function handle(update) {
 
     // STUDENT STATUS
     if (msg.text === "/status") {
-      const student = db.getStudent(user.id);
+      const student = await db.getStudent(user.id);
 
-      if (!db.hasAccess(user.id)) {
+      if (!(await db.hasAccess(user.id))) {
         return send(chat,
           "❌ Xubinnimadaadu ma shaqaynayso.\n" +
           "Fadlan la xiriir maamulka."
@@ -928,7 +992,7 @@ async function handle(update) {
 
     // NEW INVITE LINK
     if (msg.text === "/link") {
-      if (!db.hasAccess(user.id)) {
+      if (!(await db.hasAccess(user.id))) {
         return send(chat, "❌ Ma lihid gelitaan firfircoon.");
       }
 
@@ -942,13 +1006,10 @@ async function handle(update) {
 
     // PAYMENT PROOF
     if (msg.photo) {
-      const pending = db.db.prepare(`
-        SELECT id FROM payments
-        WHERE telegram_id = ? AND status = 'pending'
-      `).get(user.id);
+      const pending = await db.hasPendingPayment(user.id);
 
       if (!pending) {
-        db.savePayment(user.id, 3);
+        await db.savePayment(user.id, 3);
       }
 
       await send(chat,
@@ -1006,7 +1067,7 @@ async function handle(update) {
       callback_query_id: q.id
     });
 if (data === "course_start") {
-  if (!db.hasAccess(q.from.id) && !isAdmin(q.from.id)) {
+  if (!(await db.hasAccess(q.from.id)) && !isAdmin(q.from.id)) {
     return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
   }
 
@@ -1027,11 +1088,12 @@ if (data.startsWith("complete_lesson_")) {
   const studentId = q.from.id;
   const lessonId = Number(data.replace("complete_lesson_", ""));
 
-  if (!db.hasAccess(studentId) && !isAdmin(studentId)) {
+  if (!(await db.hasAccess(studentId)) && !isAdmin(studentId)) {
     return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
   }
 
-  const lesson = db.getAllLessons().find(
+  const allLessons = await db.getAllLessons();
+  const lesson = allLessons.find(
     item => Number(item.id) === lessonId
   );
 
@@ -1043,16 +1105,20 @@ if (data.startsWith("complete_lesson_")) {
     const sectionEntry = Object.entries(courseSections)
       .find(([id, name]) => name === lesson.section);
 
-    if (!sectionEntry || !canAccessSection(studentId, sectionEntry[0])) {
+    if (!sectionEntry || !(await canAccessSection(studentId, sectionEntry[0]))) {
       return send(chat, "🔒 Qaybtan weli kuu ma furna.");
     }
 
-    const earlierLessons = db.getLessons(lesson.section)
+    const earlierLessons = (await db.getLessons(lesson.section))
       .filter(item => Number(item.lesson_number) < Number(lesson.lesson_number));
 
-    const unfinished = earlierLessons.find(item =>
-      !db.isLessonCompleted(studentId, item.id)
+    const earlierResults = await Promise.all(
+      earlierLessons.map(item => db.isLessonCompleted(studentId, item.id))
     );
+    const unfinishedIndex = earlierResults.findIndex(completed => !completed);
+    const unfinished = unfinishedIndex >= 0
+      ? earlierLessons[unfinishedIndex]
+      : null;
 
     if (unfinished) {
       return send(chat,
@@ -1061,9 +1127,9 @@ if (data.startsWith("complete_lesson_")) {
     }
   }
 
-  db.completeLesson(studentId, lessonId);
+  await db.completeLesson(studentId, lessonId);
 
-  const status = getSectionExamStatus(studentId, lesson.section);
+  const status = await getSectionExamStatus(studentId, lesson.section);
 
   const sectionId = Object.keys(courseSections)
     .find(id => courseSections[id] === lesson.section);
@@ -1118,7 +1184,7 @@ if (data.startsWith("complete_lesson_")) {
         data.startsWith("course_section_back_") ||
         data === "course_back") {
 
-      if (!db.hasAccess(q.from.id) && !isAdmin(q.from.id)) {
+      if (!(await db.hasAccess(q.from.id)) && !isAdmin(q.from.id)) {
         return send(chat, "❌ Xubinnimadaadu ma shaqaynayso. Fadlan la xiriir maamulka.");
       }
 
@@ -1168,9 +1234,9 @@ if (data.startsWith("complete_lesson_")) {
 
       for (const studentId of selected.studentIds) {
         if (action === "auto") {
-          db.clearStudentSectionAccess(studentId, selected.sectionId);
+          await db.clearStudentSectionAccess(studentId, selected.sectionId);
         } else {
-          db.setStudentSectionAccess(
+          await db.setStudentSectionAccess(
             studentId,
             selected.sectionId,
             action === "open",
@@ -1254,7 +1320,7 @@ if (data.startsWith("complete_lesson_")) {
     if (data === "adm_exam_results") {
       if (!isAdmin(q.from.id)) return;
 
-      const results = db.getAllSectionExamResults();
+      const results = await db.getAllSectionExamResults();
 
       if (!results.length) {
         return send(chat,
@@ -1312,16 +1378,16 @@ if (data.startsWith("complete_lesson_")) {
 
       if (!section) return send(chat, "❌ Qaybtan lama helin.");
 
-      if (!db.hasAccess(studentId) && !isAdmin(studentId)) {
+      if (!(await db.hasAccess(studentId)) && !isAdmin(studentId)) {
         return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
       }
 
-      if (!isAdmin(studentId) && !canAccessSection(studentId, sectionId)) {
+      if (!isAdmin(studentId) && !(await canAccessSection(studentId, sectionId))) {
         return send(chat, "🔒 Weli ma aadan furin qaybtan.");
       }
 
       if (!isAdmin(studentId)) {
-        const status = getSectionExamStatus(studentId, section);
+        const status = await getSectionExamStatus(studentId, section);
 
         if (!status.ready) {
           return send(chat,
@@ -1331,7 +1397,7 @@ if (data.startsWith("complete_lesson_")) {
         }
       }
 
-      const questions = db.getExamQuestions(section);
+      const questions = await db.getExamQuestions(section);
 
       if (questions.length !== 20) {
         return send(chat,
@@ -1341,7 +1407,7 @@ if (data.startsWith("complete_lesson_")) {
         );
       }
 
-      db.startExam(studentId, section);
+      await db.startExam(studentId, section);
 
       const question = questions[0];
       const options = [
@@ -1373,7 +1439,7 @@ if (data.startsWith("complete_lesson_")) {
       const studentId = q.from.id;
       const questionIndex = Number(match[1]);
       const choice = Number(match[2]);
-      const session = db.getExamSession(studentId);
+      const session = await db.getExamSession(studentId);
 
       if (!session) {
         return send(chat, "❌ Ma lihid imtixaan socda. Dib u bilow imtixaanka.");
@@ -1385,10 +1451,10 @@ if (data.startsWith("complete_lesson_")) {
 
       if (choice < 0 || choice > 3) return;
 
-      const questions = db.getExamQuestions(session.section);
+      const questions = await db.getExamQuestions(session.section);
 
       if (questions.length !== 20 || questionIndex >= 20) {
-        db.endExam(studentId);
+        await db.endExam(studentId);
         return send(chat, "❌ Imtixaanka lama sii wadi karo. Fadlan la xiriir maamulka.");
       }
 
@@ -1399,9 +1465,9 @@ if (data.startsWith("complete_lesson_")) {
 
       if (nextIndex === 20) {
         if (!isAdmin(studentId)) {
-          db.saveSectionExam(studentId, session.section, score);
+          await db.saveSectionExam(studentId, session.section, score);
         }
-        db.endExam(studentId);
+        await db.endExam(studentId);
 
         const sectionId = Object.keys(courseSections).find(
           id => courseSections[id] === session.section
@@ -1430,7 +1496,7 @@ if (data.startsWith("complete_lesson_")) {
         );
       }
 
-      db.updateExamSession(studentId, nextIndex, score);
+      await db.updateExamSession(studentId, nextIndex, score);
 
       const nextQuestion = questions[nextIndex];
       const options = [
@@ -1462,7 +1528,7 @@ if (data.startsWith("complete_lesson_")) {
 
       if (!section) return send(chat, "❌ Qaybtan lama helin.");
 
-      const questions = db.getExamQuestions(section);
+      const questions = await db.getExamQuestions(section);
 
       if (questions.length >= 20) {
         return send(chat, "❌ Qaybtan waxay hore u leedahay 20 su'aalood.");
@@ -1489,7 +1555,7 @@ if (data.startsWith("complete_lesson_")) {
 
       if (!section) return send(chat, "❌ Qaybtan lama helin.");
 
-      const questions = db.getExamQuestions(section);
+      const questions = await db.getExamQuestions(section);
       const buttons = [];
 
       if (questions.length < 20) {
@@ -1532,9 +1598,9 @@ if (data.startsWith("complete_lesson_")) {
 
       if (!section) return send(chat, "❌ Qaybtan lama helin.");
 
-      db.deleteExamQuestion(questionId);
+      await db.deleteExamQuestion(questionId);
 
-      const questions = db.getExamQuestions(section);
+      const questions = await db.getExamQuestions(section);
       const buttons = [];
 
       if (questions.length < 20) {
@@ -1612,11 +1678,11 @@ if (data.startsWith("complete_lesson_")) {
       const sectionId = match[2];
       const section = courseSections[sectionId];
 
-      if (!section || !db.getStudent(studentId)) {
+      if (!section || !(await db.getStudent(studentId))) {
         return send(chat, "❌ Ardayga ama qaybta lama helin.");
       }
 
-      db.adminApproveExam(studentId, section, q.from.id);
+      await db.adminApproveExam(studentId, section, q.from.id);
 
       await send(studentId,
         "🎓 <b>OGGOLAANSHO MAAMUL</b>\n\n" +
@@ -1637,10 +1703,7 @@ if (data.startsWith("complete_lesson_")) {
     if (data.startsWith("approve_")) {
       const student = Number(data.split("_")[1]);
 
-      const pending = db.db.prepare(`
-        SELECT id FROM payments
-        WHERE telegram_id = ? AND status = 'pending'
-      `).get(student);
+      const pending = await db.hasPendingPayment(student);
 
       if (!pending) {
         return send(chat, "⚠️ Codsigan hore ayaa loo maareeyey ama lama helin.");
@@ -1651,8 +1714,8 @@ if (data.startsWith("complete_lesson_")) {
         return send(chat, "❌ Link lama samayn: " + invite.description);
       }
 
-      db.setAccess(student, "", "", 30, "paid");
-      db.approvePayment(student);
+      await db.setAccess(student, "", "", 30, "paid");
+      await db.approvePayment(student);
 
       await sendStudentInvite(student, invite.result.invite_link);
 
@@ -1667,16 +1730,13 @@ if (data.startsWith("complete_lesson_")) {
     if (data.startsWith("reject_")) {
       const student = Number(data.split("_")[1]);
 
-      const pending = db.db.prepare(`
-        SELECT id FROM payments
-        WHERE telegram_id = ? AND status = 'pending'
-      `).get(student);
+      const pending = await db.hasPendingPayment(student);
 
       if (!pending) {
         return send(chat, "⚠️ Codsigan hore ayaa loo maareeyey ama lama helin.");
       }
 
-      db.rejectPayment(student);
+      await db.rejectPayment(student);
 
       await send(student,
         "Waan ka xunnahay. ❌\n\n" +
@@ -1700,7 +1760,7 @@ async function membershipCheck() {
   checking = true;
 
   try {
-    const expired = db.getExpired();
+    const expired = await db.getExpired();
 
     for (const student of expired) {
       const result = await removeFromChannel(student.telegram_id);
@@ -1714,11 +1774,7 @@ async function membershipCheck() {
         continue;
       }
 
-      db.db.prepare(`
-        UPDATE students
-        SET status = 'expired', updated_at = ?
-        WHERE telegram_id = ?
-      `).run(Math.floor(Date.now() / 1000), student.telegram_id);
+      await db.expireStudent(student.telegram_id);
 
       await send(ADMIN,
         "⏰ Xubinnimada ardayga way dhammaatay.\n" +
@@ -1727,8 +1783,12 @@ async function membershipCheck() {
       );
     }
 
-    const active = db.getStudents().filter(
-      s => s.status === "active" && db.hasAccess(s.telegram_id)
+    const allStudents = await db.getStudents();
+    const accessResults = await Promise.all(
+      allStudents.map(s => db.hasAccess(s.telegram_id))
+    );
+    const active = allStudents.filter(
+      (s, index) => s.status === "active" && accessResults[index]
     );
 
     const now = Math.floor(Date.now() / 1000);
@@ -1751,7 +1811,7 @@ async function membershipCheck() {
       }
 
       if (type) {
-        const saved = db.markReminder(
+        const saved = await db.markReminder(
           student.telegram_id,
           type,
           student.access_until

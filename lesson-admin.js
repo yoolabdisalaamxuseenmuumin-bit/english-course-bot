@@ -140,9 +140,9 @@ async function handleLessonAdmin(msg, db, send, states) {
     delete draft.vocabulary_lines;
 
     try {
-      db.addLesson(draft);
+      await db.addLesson(draft);
 
-      const lessons = db.getLessons(draft.section);
+      const lessons = await db.getLessons(draft.section);
       const lesson = lessons[lessons.length - 1];
 
       drafts.delete(chat);
