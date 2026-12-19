@@ -91,3 +91,12 @@ CREATE TABLE IF NOT EXISTS student_section_access (
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (telegram_id, section_id)
 );
+
+
+ALTER TABLE lessons
+ADD COLUMN IF NOT EXISTS channel_message_id BIGINT;
+
+CREATE TABLE IF NOT EXISTS channel_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL
+);

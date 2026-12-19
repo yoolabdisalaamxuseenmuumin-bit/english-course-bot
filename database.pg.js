@@ -273,6 +273,36 @@ async function getAllLessons() {
   return result.rows;
 }
 
+
+async function saveLessonChannelMessage(section, lessonNumber, messageId) {
+  const result = await pool.query(`
+    UPDATE lessons
+    SET channel_message_id = $3
+    WHERE section = $1 AND lesson_number = $2
+  `, [section, lessonNumber, messageId]);
+
+  if (!result.rowCount) {
+    throw new Error("Casharka lama helin markii Channel message la kaydinayay.");
+  }
+}
+
+async function getChannelSetting(key) {
+  const result = await pool.query(
+    "SELECT setting_value FROM channel_settings WHERE setting_key = $1",
+    [key]
+  );
+  return result.rows[0]?.setting_value || null;
+}
+
+async function setChannelSetting(key, value) {
+  await pool.query(`
+    INSERT INTO channel_settings (setting_key, setting_value)
+    VALUES ($1, $2)
+    ON CONFLICT (setting_key)
+    DO UPDATE SET setting_value = EXCLUDED.setting_value
+  `, [key, String(value)]);
+}
+
 async function completeLesson(studentId, lessonId) {
   const result = await pool.query(`
     INSERT INTO student_progress
@@ -474,6 +504,11 @@ module.exports = {
   addLesson,
   getLessons,
   getAllLessons,
+
+  saveLessonChannelMessage,
+  getChannelSetting,
+  setChannelSetting,
+
   completeLesson,
   getCompletedLessons,
   isLessonCompleted,

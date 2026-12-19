@@ -78,6 +78,149 @@ async function createInvite() {
     expire_date: Math.floor(Date.now() / 1000) + 86400
   });
 }
+
+const COURSE_SECTIONS = [
+  "START HERE – Student Guide",
+  "01 Beginner English",
+  "02 Elementary English",
+  "03 Intermediate English",
+  "04 Upper-Intermediate English",
+  "05 Advanced English",
+  "06 Complete Grammar",
+  "07 Speaking & Listening",
+  "08 Exercises & Exams"
+];
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[ch]);
+}
+
+function channelPostUrl(messageId) {
+  const channelId = String(CHANNEL).replace(/^-100/, "");
+  return "https://t.me/c/" + channelId + "/" + messageId;
+}
+
+async function upsertChannelIndexMessage(key, text) {
+  const oldId = await db.getChannelSetting(key);
+
+  if (oldId) {
+    const edited = await telegram("editMessageText", {
+      chat_id: CHANNEL,
+      message_id: Number(oldId),
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true
+    });
+
+    if (edited.ok || String(edited.description || "").includes("message is not modified")) {
+      return Number(oldId);
+    }
+  }
+
+  const created = await telegram("sendMessage", {
+    chat_id: CHANNEL,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true
+  });
+
+  if (!created.ok) {
+    throw new Error(created.description || "Index message lama samayn karin.");
+  }
+
+  await db.setChannelSetting(key, created.result.message_id);
+  return created.result.message_id;
+}
+
+async function updateChannelCourseIndex() {
+  const lessons = await db.getAllLessons();
+  const sectionMessageIds = [];
+
+  for (let i = 0; i < COURSE_SECTIONS.length; i++) {
+    const section = COURSE_SECTIONS[i];
+
+    const sectionLessons = lessons
+      .filter(item =>
+        item.section === section && item.channel_message_id
+      )
+      .sort((a, b) => Number(a.lesson_number) - Number(b.lesson_number));
+
+    let message =
+      "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+      "━━━━━━━━━━━━━━━━━━\n" +
+      "📚 <b>" + escapeHtml(section) + "</b>\n\n";
+
+    if (!sectionLessons.length) {
+      message += "📭 Casharrada qaybtan weli lama gelin.\n";
+    } else {
+      for (const lesson of sectionLessons) {
+        const line =
+          "🎬 <a href=\"" + channelPostUrl(lesson.channel_message_id) + "\">" +
+          "Lesson " + escapeHtml(lesson.lesson_number) +
+          " — " + escapeHtml(lesson.title_en) +
+          "</a>\n" +
+          "🇸🇴 " + escapeHtml(lesson.title_so) + "\n\n";
+
+        if ((message + line).length > 3500) {
+          message += "ℹ️ Casharro kale waxay ku jiraan Channel-ka iyo Course Bot-ka.\n";
+          break;
+        }
+
+        message += line;
+      }
+    }
+
+    message += "\n━━━━━━━━━━━━━━━━━━\n";
+    message += "📌 Ku noqo Course Index-ka guud si aad u doorato qayb kale.";
+
+    const id = await upsertChannelIndexMessage(
+      "section_index_" + i,
+      message
+    );
+
+    sectionMessageIds.push(id);
+  }
+
+  let main =
+    "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    "📚 <b>COURSE INDEX — TUSMADA KOORSADA</b>\n\n" +
+    "Dooro qaybta aad rabto inaad barato:\n\n";
+
+  for (let i = 0; i < COURSE_SECTIONS.length; i++) {
+    main +=
+      "📖 <a href=\"" + channelPostUrl(sectionMessageIds[i]) + "\">" +
+      escapeHtml(COURSE_SECTIONS[i]) +
+      "</a>\n";
+  }
+
+  main +=
+    "\n━━━━━━━━━━━━━━━━━━\n" +
+    "🎯 Casharrada iyo imtixaannada ka sii wad Course Bot-ka.\n" +
+    "🌟 ENGLISH SOMALI ACADEMY";
+
+  const mainId = await upsertChannelIndexMessage(
+    "course_index_message_id",
+    main
+  );
+
+  const pinned = await telegram("pinChatMessage", {
+    chat_id: CHANNEL,
+    message_id: mainId,
+    disable_notification: true
+  });
+
+  if (!pinned.ok) {
+    console.log("Course Index pin failed:", pinned.description);
+  }
+}
+
 async function sendStudentInvite(id, link) {
   return send(id,
     "🎓 <b>ENGLISH SOMALI ACADEMY</b>\\n" +
@@ -1048,6 +1191,18 @@ async function handle(update) {
 
     if (!result.ok) {
       throw new Error(result.description || "Channel video publish failed");
+    }
+
+    try {
+      await db.saveLessonChannelMessage(
+        lesson.section,
+        lesson.lesson_number,
+        result.result.message_id
+      );
+
+      await updateChannelCourseIndex();
+    } catch (indexError) {
+      console.log("Course Index update failed:", indexError.message);
     }
 
     return result;
