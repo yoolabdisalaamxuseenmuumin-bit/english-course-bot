@@ -504,6 +504,146 @@ async function clearStudentSectionAccess(studentId, sectionId) {
   `, [studentId, sectionId]);
 }
 
+// SECTION 10: READING COURSE EXAM DATABASE FUNCTIONS
+
+async function addReadingExamQuestion(lessonId, question, a, b, c, d, correctAnswer) {
+  const result = await pool.query(`
+    INSERT INTO reading_exam_questions
+    (lesson_id, question, option_a, option_b, option_c, option_d,
+     correct_answer, created_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    RETURNING id
+  `, [lessonId, question, a, b, c, d, correctAnswer, now()]);
+
+  return {
+    changes: 1,
+    lastInsertRowid: Number(result.rows[0].id)
+  };
+}
+
+async function getReadingExamQuestions(lessonIds) {
+  if (!Array.isArray(lessonIds) || lessonIds.length === 0) return [];
+
+  const result = await pool.query(`
+    SELECT id, lesson_id, question, option_a, option_b,
+           option_c, option_d
+    FROM reading_exam_questions
+    WHERE lesson_id = ANY($1::bigint[])
+    ORDER BY lesson_id ASC, id ASC
+  `, [lessonIds]);
+
+  return result.rows;
+}
+
+async function getReadingExamQuestion(id) {
+  const result = await pool.query(`
+    SELECT * FROM reading_exam_questions WHERE id = $1
+  `, [id]);
+
+  return result.rows[0] || null;
+}
+
+async function deleteReadingExamQuestion(id) {
+  const result = await pool.query(`
+    DELETE FROM reading_exam_questions WHERE id = $1
+  `, [id]);
+
+  return { changes: result.rowCount };
+}
+
+async function startReadingExam(studentId, checkpoint, questionIds) {
+  await pool.query(`
+    INSERT INTO reading_exam_sessions
+    (telegram_id, checkpoint, question_ids, question_index, score, started_at)
+    VALUES ($1, $2, $3, 0, 0, $4)
+    ON CONFLICT (telegram_id) DO UPDATE SET
+      checkpoint = EXCLUDED.checkpoint,
+      question_ids = EXCLUDED.question_ids,
+      question_index = 0,
+      score = 0,
+      started_at = EXCLUDED.started_at
+  `, [studentId, checkpoint, questionIds, now()]);
+}
+
+async function getReadingExamSession(studentId) {
+  const result = await pool.query(`
+    SELECT * FROM reading_exam_sessions
+    WHERE telegram_id = $1
+  `, [studentId]);
+
+  return result.rows[0] || null;
+}
+
+async function updateReadingExamSession(studentId, questionIndex, score) {
+  return pool.query(`
+    UPDATE reading_exam_sessions
+    SET question_index = $2, score = $3
+    WHERE telegram_id = $1
+  `, [studentId, questionIndex, score]);
+}
+
+async function endReadingExam(studentId) {
+  return pool.query(`
+    DELETE FROM reading_exam_sessions WHERE telegram_id = $1
+  `, [studentId]);
+}
+
+async function saveReadingExamResult(studentId, checkpoint, score) {
+  const passed = Number(score) > 50 ? 1 : 0;
+
+  await pool.query(`
+    INSERT INTO reading_exam_results
+    (telegram_id, checkpoint, score, passed, completed_at)
+    VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (telegram_id, checkpoint) DO UPDATE SET
+      score = EXCLUDED.score,
+      passed = EXCLUDED.passed,
+      completed_at = EXCLUDED.completed_at
+  `, [studentId, checkpoint, score, passed, now()]);
+
+  return passed;
+}
+
+async function hasPassedReadingExam(studentId, checkpoint) {
+  const result = await pool.query(`
+    SELECT 1 FROM reading_exam_results
+    WHERE telegram_id = $1 AND checkpoint = $2 AND passed = 1
+  `, [studentId, checkpoint]);
+
+  return result.rowCount > 0;
+}
+
+async function approveReadingExam(studentId, checkpoint, adminId) {
+  await pool.query(`
+    INSERT INTO reading_exam_approvals
+    (telegram_id, checkpoint, admin_id, approved_at)
+    VALUES ($1, $2, $3, $4)
+    ON CONFLICT (telegram_id, checkpoint) DO UPDATE SET
+      admin_id = EXCLUDED.admin_id,
+      approved_at = EXCLUDED.approved_at
+  `, [studentId, checkpoint, adminId, now()]);
+}
+
+async function hasReadingExamApproval(studentId, checkpoint) {
+  const result = await pool.query(`
+    SELECT 1 FROM reading_exam_approvals
+    WHERE telegram_id = $1 AND checkpoint = $2
+  `, [studentId, checkpoint]);
+
+  return result.rowCount > 0;
+}
+
+async function getAllReadingExamResults() {
+  const result = await pool.query(`
+    SELECT e.*, s.first_name, s.username
+    FROM reading_exam_results e
+    LEFT JOIN students s ON s.telegram_id = e.telegram_id
+    ORDER BY e.completed_at DESC
+  `);
+
+  return result.rows;
+}
+
 module.exports = {
   initDatabase,
   pool,
@@ -547,5 +687,19 @@ module.exports = {
   getAllSectionExamResults,
   setStudentSectionAccess,
   getStudentSectionAccess,
-  clearStudentSectionAccess
+   clearStudentSectionAccess,
+
+  addReadingExamQuestion,
+  getReadingExamQuestions,
+  getReadingExamQuestion,
+  deleteReadingExamQuestion,
+  startReadingExam,
+  getReadingExamSession,
+  updateReadingExamSession,
+  endReadingExam,
+  saveReadingExamResult,
+  hasPassedReadingExam,
+  approveReadingExam,
+  hasReadingExamApproval,
+  getAllReadingExamResults
 };

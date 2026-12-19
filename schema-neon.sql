@@ -107,3 +107,46 @@ CREATE TABLE IF NOT EXISTS channel_settings (
 ALTER TABLE lessons ALTER COLUMN video_file_id DROP NOT NULL;
 ALTER TABLE lessons ADD COLUMN IF NOT EXISTS lesson_type TEXT NOT NULL DEFAULT 'video';
 ALTER TABLE lessons ADD COLUMN IF NOT EXISTS content_text TEXT DEFAULT '';
+
+-- SECTION 10: READING COURSE - SEPARATE EXAM SYSTEM
+
+CREATE TABLE IF NOT EXISTS reading_exam_questions (
+  id BIGSERIAL PRIMARY KEY,
+  lesson_id BIGINT NOT NULL,
+  question TEXT NOT NULL,
+  option_a TEXT NOT NULL,
+  option_b TEXT NOT NULL,
+  option_c TEXT NOT NULL,
+  option_d TEXT NOT NULL,
+  correct_answer INTEGER NOT NULL CHECK (correct_answer BETWEEN 0 AND 3),
+  created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reading_questions_lesson
+ON reading_exam_questions (lesson_id);
+
+CREATE TABLE IF NOT EXISTS reading_exam_sessions (
+  telegram_id BIGINT PRIMARY KEY,
+  checkpoint INTEGER NOT NULL,
+  question_ids BIGINT[] NOT NULL,
+  question_index INTEGER NOT NULL DEFAULT 0,
+  score INTEGER NOT NULL DEFAULT 0,
+  started_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_exam_results (
+  telegram_id BIGINT NOT NULL,
+  checkpoint INTEGER NOT NULL,
+  score INTEGER NOT NULL,
+  passed SMALLINT NOT NULL CHECK (passed IN (0, 1)),
+  completed_at BIGINT NOT NULL,
+  PRIMARY KEY (telegram_id, checkpoint)
+);
+
+CREATE TABLE IF NOT EXISTS reading_exam_approvals (
+  telegram_id BIGINT NOT NULL,
+  checkpoint INTEGER NOT NULL,
+  admin_id BIGINT NOT NULL,
+  approved_at BIGINT NOT NULL,
+  PRIMARY KEY (telegram_id, checkpoint)
+);

@@ -356,8 +356,34 @@ async function handleQuizAdminMessage(chat, text) {
     state.step = "correct";
     return send(chat,
       "✅ Geli xarafka jawaabta saxda ah: A, B, C ama D.");
-  }
+  }    if (state.type === "reading") {
+      const questions = await db.getReadingExamQuestions([state.lessonId]);
 
+      if (questions.length >= 20) {
+        quizAdminStates.delete(chat);
+        return send(chat, "❌ Casharkan wuxuu hore u leeyahay 20 su'aalood.");
+      }
+
+      await db.addReadingExamQuestion(
+        state.lessonId,
+        state.question,
+        ...state.options,
+        answerIndex
+      );
+
+      quizAdminStates.delete(chat);
+
+      const total = (
+        await db.getReadingExamQuestions([state.lessonId])
+      ).length;
+
+      return send(chat,
+        "✅ <b>SU'AASHA READING WAA LA KAYDIYAY!</b>\n\n" +
+        "Casharka: " + escapeHTML(state.lessonTitle) +
+        "\nSu'aalaha hadda jira: " + total + "/20"
+      );
+    }
+const questions = await db.getExamQuestions(state.section);
   if (state.step === "correct") {
     const answer = text.toUpperCase();
     const answerIndex = ["A", "B", "C", "D"].indexOf(answer);
@@ -678,7 +704,7 @@ function escapeHTML(value) {
 async function canAccessSection(studentId, sectionId) {
   const id = Number(sectionId);
 
-  if (!Number.isInteger(id) || id < 0 || id > 8) return false;
+  if (!Number.isInteger(id) || id < 0 || id > 9) return false;
 
   const manualAccess = await db.getStudentSectionAccess(
     studentId, String(id)
@@ -1871,6 +1897,124 @@ if (data.startsWith("complete_lesson_")) {
 
     // ADMIN ONLY
     if (!isAdmin(q.from.id)) return;
+    if (data.startsWith("adm_reading_lesson_")) {
+      if (!isAdmin(q.from.id)) return;
+
+      const lessonId = Number(data.replace("adm_reading_lesson_", ""));
+      const lessons = await db.getLessons(courseSections["9"]);
+      const lesson = lessons.find(l => Number(l.id) === lessonId);
+
+      if (!lesson) return send(chat, "❌ Casharkan lama helin.");
+
+      const questions = await db.getReadingExamQuestions([lessonId]);
+      const buttons = [];
+
+      if (questions.length < 20) {
+        buttons.push([{
+          text: "➕ Ku dar Su'aal",
+          callback_data: "adm_reading_add_" + lessonId
+        }]);
+      }
+
+      questions.forEach((question, index) => {
+        buttons.push([{
+          text: "❌ Tirtir Su'aasha " + (index + 1),
+          callback_data: "adm_reading_delete_" + lessonId + "_" + question.id
+        }]);
+      });
+
+      buttons.push([{
+        text: "⬅️ Dib ugu noqo Casharrada",
+        callback_data: "adm_quiz_section_9"
+      }]);
+
+      return send(chat,
+        "📖 <b>MAAMULKA READING</b>\n\n" +
+        "Casharka: " + escapeHTML(lesson.title_en) +
+        "\nSu'aalaha: " + questions.length + "/20",
+        { reply_markup: { inline_keyboard: buttons } }
+      );
+    }
+
+    if (data.startsWith("adm_reading_add_")) {
+      if (!isAdmin(q.from.id)) return;
+
+      const lessonId = Number(data.replace("adm_reading_add_", ""));
+      const lessons = await db.getLessons(courseSections["9"]);
+      const lesson = lessons.find(l => Number(l.id) === lessonId);
+
+      if (!lesson) return send(chat, "❌ Casharkan lama helin.");
+
+      const questions = await db.getReadingExamQuestions([lessonId]);
+
+      if (questions.length >= 20) {
+        return send(chat, "❌ Casharkan wuxuu hore u leeyahay 20 su'aalood.");
+      }
+
+      quizAdminStates.set(chat, {
+        type: "reading",
+        lessonId,
+        lessonTitle: lesson.title_en,
+        section: courseSections["9"],
+        step: "question",
+        question: "",
+        options: []
+      });
+
+      return send(chat, "✍️ Geli su'aasha Reading-ka:");
+    }
+
+    if (data.startsWith("adm_reading_delete_")) {
+      if (!isAdmin(q.from.id)) return;
+
+      const match = data.match(/^adm_reading_delete_(\\d+)_(\\d+)$/);
+      if (!match) return;
+
+      const lessonId = Number(match[1]);
+      const questionId = Number(match[2]);
+
+      const lessons = await db.getLessons(courseSections["9"]);
+      if (!lessons.some(l => Number(l.id) === lessonId)) {
+        return send(chat, "❌ Casharkan lama helin.");
+      }
+
+      const questions = await db.getReadingExamQuestions([lessonId]);
+      if (!questions.some(item => Number(item.id) === questionId)) {
+        return send(chat, "❌ Su'aashan lama helin.");
+      }
+
+      await db.deleteReadingExamQuestion(questionId);
+
+      const lesson = lessons.find(l => Number(l.id) === lessonId);
+      const updated = await db.getReadingExamQuestions([lessonId]);
+      const buttons = [];
+
+      if (updated.length < 20) {
+        buttons.push([{
+          text: "➕ Ku dar Su'aal",
+          callback_data: "adm_reading_add_" + lessonId
+        }]);
+      }
+
+      updated.forEach((item, index) => {
+        buttons.push([{
+          text: "❌ Tirtir Su'aasha " + (index + 1),
+          callback_data: "adm_reading_delete_" + lessonId + "_" + item.id
+        }]);
+      });
+
+      buttons.push([{
+        text: "⬅️ Dib ugu noqo Casharrada",
+        callback_data: "adm_quiz_section_9"
+      }]);
+
+      return send(chat,
+        "✅ Su'aasha waa la tirtiray.\n\n" +
+        "Casharka: " + escapeHTML(lesson.title_en) +
+        "\nSu'aalaha: " + updated.length + "/20",
+        { reply_markup: { inline_keyboard: buttons } }
+      );
+    }
 
     if (data.startsWith("adm_quiz_add_")) {
       const sectionId = data.replace("adm_quiz_add_", "");
@@ -1901,7 +2045,29 @@ if (data.startsWith("complete_lesson_")) {
 
     if (data.startsWith("adm_quiz_section_")) {
       const sectionId = data.replace("adm_quiz_section_", "");
-      const section = courseSections[sectionId];
+
+      if (sectionId === "9") {
+        const lessons = await db.getLessons(courseSections["9"]);
+
+        if (!lessons.length) {
+          return send(chat, "❌ Weli casharro Reading ah lama gelin.");
+        }
+
+        const buttons = lessons.map(lesson => [{
+          text: "📖 " + lesson.title_en,
+          callback_data: "adm_reading_lesson_" + lesson.id
+        }]);
+
+        buttons.push([{
+          text: "⬅️ Dib ugu noqo qaybaha",
+          callback_data: "adm_quiz"
+        }]);
+
+        return send(chat,
+          "📖 <b>MAAMULKA READING COURSE</b>\n\nDooro casharka aad rabto inaad maamusho:",
+          { reply_markup: { inline_keyboard: buttons } }
+        );
+      }  const section = courseSections[sectionId];
 
       if (!section) return send(chat, "❌ Qaybtan lama helin.");
 
