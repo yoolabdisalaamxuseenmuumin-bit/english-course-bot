@@ -13,7 +13,7 @@ const sections = {
   "8": "08 Exercises & Exams"
 };
 
-async function handleLessonAdmin(msg, db, send, states) {
+async function handleLessonAdmin(msg, db, send, states, publishLesson) {
   const chat = msg.chat.id;
   const text = (msg.text || "").trim();
   const state = states.get(chat);
@@ -145,6 +145,19 @@ async function handleLessonAdmin(msg, db, send, states) {
       drafts.delete(chat);
       states.delete(chat);
 
+      let publishMessage = "";
+      if (typeof publishLesson === "function") {
+        try {
+          await publishLesson({ ...draft, ...lesson });
+          publishMessage = "\n\n📢 Video-ga sidoo kale waa lagu daabacay Channel-ka.";
+        } catch (publishError) {
+          console.error("CHANNEL PUBLISH ERROR:", publishError);
+          publishMessage = "\n\n⚠️ Casharka waa la kaydiyey, laakiin Channel-ka laguma daabicin. Hubi CHANNEL_ID iyo rukhsadda bot-ka.";
+        }
+      } else {
+        publishMessage = "\n\n⚠️ Channel publishing wali lama xirin.";
+      }
+
       await send(chat,
         "🎉 CASHARKA SI GUUL LEH AYAA LOO KAYDIYAY!\n\n" +
         "📚 Qaybta: " + lesson.section +
@@ -152,7 +165,7 @@ async function handleLessonAdmin(msg, db, send, states) {
         "\n🇬🇧 English: " + lesson.title_en +
         "\n🇸🇴 Somali: " + lesson.title_so +
         "\n📖 Erayada muhiimka ah: " + draft.vocabulary.length +
-        "\n\n✅ Video-ga iyo xogtiisa waa la kaydiyey."
+        publishMessage
       );
         } catch (error) {
       console.error("LESSON SAVE FULL ERROR:", error);

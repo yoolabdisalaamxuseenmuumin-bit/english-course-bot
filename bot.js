@@ -1026,7 +1026,33 @@ async function handle(update) {
 
     // ADMIN
     if (isAdmin(user.id)) {
-      const lessonHandled = await handleLessonAdmin(msg, db, send, adminStates);
+      const lessonHandled = await handleLessonAdmin(
+  msg, db, send, adminStates,
+  async (lesson) => {
+    if (!CHANNEL) throw new Error("CHANNEL_ID lama dejin.");
+
+    const caption =
+      "🎓 <b>ENGLISH SOMALI ACADEMY</b>\n\n" +
+      "📚 <b>" + lesson.section + "</b>\n" +
+      "🎬 <b>Lesson " + lesson.lesson_number + "</b>\n" +
+      "🇬🇧 " + lesson.title_en + "\n" +
+      "🇸🇴 " + lesson.title_so + "\n\n" +
+      "#EnglishSomaliAcademy";
+
+    const result = await telegram("sendVideo", {
+      chat_id: CHANNEL,
+      video: lesson.video_file_id,
+      caption,
+      parse_mode: "HTML"
+    });
+
+    if (!result.ok) {
+      throw new Error(result.description || "Channel video publish failed");
+    }
+
+    return result;
+  }
+);
       if (lessonHandled) return;
       return handleAdminMessage(msg);
     }
