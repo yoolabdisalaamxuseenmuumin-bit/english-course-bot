@@ -644,6 +644,16 @@ async function showStats(chat) {
   );
 }
 
+const studentPreviewAdmins = new Set();
+
+function getPreviewStudentId(adminId) {
+  return -Math.abs(Number(adminId));
+}
+
+function previewCallback(data, previewStudentId = null) {
+  return previewStudentId == null ? data : "preview_" + data;
+}
+
 const courseSections = {
   "0": "START HERE – Student Guide",
   "1": "01 Beginner English",
@@ -719,8 +729,8 @@ async function isSectionCompleted(studentId, section) {
   return await db.hasAdminExamApproval(studentId, section);
 }
 
-async function showCourseSections(chat, studentPreview = false) {
-  const studentId = Number(chat);
+async function showCourseSections(chat, studentPreview = false, previewStudentId = null) {
+  const studentId = previewStudentId == null ? Number(chat) : Number(previewStudentId);
   const entries = Object.entries(courseSections);
   const buttons = [];
   const completedMap = new Map();
@@ -738,13 +748,13 @@ async function showCourseSections(chat, studentPreview = false) {
     "8": "Layliyo iyo imtixaannada koorsada."
   };
 
-  const adminView = isAdmin(studentId) && !studentPreview;
+  const adminView = isAdmin(Number(chat)) && !studentPreview;
 
   for (const [id, name] of entries) {
     if (adminView) {
       buttons.push([{
         text: "📚 " + name,
-        callback_data: "course_sec_" + id
+        callback_data: previewCallback("course_sec_" + id, previewStudentId)
       }]);
       continue;
     }
@@ -780,7 +790,7 @@ async function showCourseSections(chat, studentPreview = false) {
 
     buttons.push([{
       text: icon + " " + name,
-      callback_data: "course_sec_" + id
+      callback_data: previewCallback("course_sec_" + id, previewStudentId)
     }]);
   }
 
@@ -865,11 +875,11 @@ async function showCourseSections(chat, studentPreview = false) {
   });
 }
 
-async function showSectionLessons(chat, sectionId) {
+async function showSectionLessons(chat, sectionId, previewStudentId = null) {
   const section = courseSections[sectionId];
   if (!section) return send(chat, "❌ Qaybtan lama helin.");
 
-  const studentId = Number(chat);
+  const studentId = previewStudentId == null ? Number(chat) : Number(previewStudentId);
 
   if (!isAdmin(studentId) && !(await canAccessSection(studentId, sectionId))) {
     return send(chat,
@@ -938,7 +948,7 @@ async function showSectionLessons(chat, sectionId) {
   );
 }
 
-async function sendCourseLesson(chat, lessonId) {
+async function sendCourseLesson(chat, lessonId, previewStudentId = null) {
   const allLessons = await db.getAllLessons();
   const lesson = allLessons.find(
     item => Number(item.id) === Number(lessonId)
@@ -946,7 +956,7 @@ async function sendCourseLesson(chat, lessonId) {
 
   if (!lesson) return send(chat, "❌ Casharkan lama helin.");
 
-  const studentId = Number(chat);
+  const studentId = previewStudentId == null ? Number(chat) : Number(previewStudentId);
 
   if (!isAdmin(studentId)) {
     const sectionEntry = Object.entries(courseSections)
@@ -1156,7 +1166,15 @@ async function handle(update) {
 
     // ADMIN STUDENT PREVIEW
     if (msg.text === "/studentpreview" && isAdmin(user.id)) {
-      return showCourseSections(chat, true);
+      studentPreviewAdmins.add(Number(user.id));
+      return showCourseSections(chat, true, getPreviewStudentId(user.id));
+    }
+
+    if (msg.text === "/stoppreview" && isAdmin(user.id)) {
+      studentPreviewAdmins.delete(Number(user.id));
+      return send(chat,
+        "✅ Student Preview waa la joojiyey. Waxaad ku soo noqotay maamulka."
+      );
     }
 
     // STUDENT COURSES
@@ -1164,7 +1182,9 @@ async function handle(update) {
       if (!(await db.hasAccess(user.id)) && !isAdmin(user.id)) {
         return send(chat, "❌ Koorsada waxaa geli kara ardayda xubinnimadoodu firfircoon tahay.");
       }
-      return showCourseSections(chat);
+      return studentPreviewAdmins.has(Number(user.id))
+        ? showCourseSections(chat, true, getPreviewStudentId(user.id))
+        : showCourseSections(chat);
     }
 
     // ADMIN
@@ -1301,7 +1321,25 @@ async function handle(update) {
   if (update.callback_query) {
     const q = update.callback_query;
     const chat = q.message.chat.id;
-    const data = q.data;
+    const rawData = q.data;
+    const isPreviewCallback = rawData.startsWith("preview_");
+    const previewActive =
+      isPreviewCallback && studentPreviewAdmins.has(Number(q.from.id));
+
+    if (isPreviewCallback && !previewActive) {
+      await telegram("answerCallbackQuery", {
+        callback_query_id: q.id,
+        text: "Preview-ga waa la joojiyey. Dib u bilow /studentpreview.",
+        show_alert: true
+      });
+      return;
+    }
+
+    const data = isPreviewCallback ? rawData.slice(8) : rawData;
+    const previewId = previewActive ? getPreviewStudentId(q.from.id) : null;
+    const effectiveStudentId = previewActive
+      ? previewId
+      : Number(q.from.id);
 
     await telegram("answerCallbackQuery", {
       callback_query_id: q.id
@@ -1311,7 +1349,9 @@ if (data === "course_start") {
     return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
   }
 
-  return showCourseSections(chat);
+  return previewActive
+    ? showCourseSections(chat, true, previewId)
+    : showCourseSections(chat);
 }
     if (data === "course") {
       return send(chat,
@@ -1325,10 +1365,10 @@ if (data === "course_start") {
     }
 // COMPLETE STUDENT LESSON
 if (data.startsWith("complete_lesson_")) {
-  const studentId = q.from.id;
+  const studentId = effectiveStudentId;
   const lessonId = Number(data.replace("complete_lesson_", ""));
 
-  if (!(await db.hasAccess(studentId)) && !isAdmin(studentId)) {
+  if (!previewActive && !(await db.hasAccess(studentId)) && !isAdmin(studentId)) {
     return send(chat, "❌ Xubinnimadaadu ma shaqaynayso.");
   }
 
@@ -1429,21 +1469,21 @@ if (data.startsWith("complete_lesson_")) {
       }
 
       if (data === "course_back") {
-        return showCourseSections(chat);
+        return showCourseSections(chat, previewActive, previewId);
       }
 
       if (data.startsWith("course_section_back_")) {
         const sectionId = data.replace("course_section_back_", "");
-        return showSectionLessons(chat, sectionId);
+        return showSectionLessons(chat, sectionId, previewId);
       }
 
       if (data.startsWith("course_sec_")) {
-        return showSectionLessons(chat, data.replace("course_sec_", ""));
+        return showSectionLessons(chat, data.replace("course_sec_", ""), previewId);
       }
 
       if (data.startsWith("course_lesson_")) {
         const lessonId = Number(data.replace("course_lesson_", ""));
-        return sendCourseLesson(chat, lessonId);
+        return sendCourseLesson(chat, lessonId, previewId);
       }
     }
 
@@ -1720,7 +1760,7 @@ if (data.startsWith("complete_lesson_")) {
             "Dhibcahaaga: <b>" + score + "/100</b>\n\n" +
             "Waxaad xaq u leedahay qaybta xigta.",
             { reply_markup: { inline_keyboard: [[
-              { text: "📚 Eeg qaybaha koorsada", callback_data: "course_back" }
+              { text: "📚 Eeg qaybaha koorsada", callback_data: previewCallback("course_back", previewId) }
             ]] } }
           );
         }
@@ -1731,7 +1771,7 @@ if (data.startsWith("complete_lesson_")) {
           "Dhibcahaaga: <b>" + score + "/100</b>\n\n" +
           "Waxaad u baahan tahay ugu yaraan 51 dhibcood. Waad ku celin kartaa imtixaanka.",
           { reply_markup: { inline_keyboard: [[
-            { text: "🔄 Mar kale isku day", callback_data: "exam_start_" + sectionId }
+            { text: "🔄 Mar kale isku day", callback_data: previewCallback("exam_start_" + sectionId, previewId) }
           ]] } }
         );
       }
@@ -1748,7 +1788,7 @@ if (data.startsWith("complete_lesson_")) {
 
       const keyboard = options.map((option, i) => [{
         text: String.fromCharCode(65 + i) + ". " + option,
-        callback_data: "exam_answer_" + nextIndex + "_" + i
+        callback_data: previewCallback("exam_answer_" + nextIndex + "_" + i, previewId)
       }]);
 
       return send(chat,
