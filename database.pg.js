@@ -259,6 +259,24 @@ async function addLesson(data) {
   }
 }
 
+async function updateLesson(id, data) {
+  const result = await pool.query(`
+    UPDATE lessons
+    SET title_en = COALESCE($2, title_en),
+        title_so = COALESCE($3, title_so),
+        content_text = COALESCE($4, content_text)
+    WHERE id = $1
+    RETURNING *
+  `, [
+    id,
+    data.title_en ?? null,
+    data.title_so ?? null,
+    data.content_text ?? null
+  ]);
+
+  return result.rows[0] || null;
+}
+
 async function getLessons(section) {
   const result = await pool.query(`
     SELECT * FROM lessons
@@ -505,6 +523,7 @@ module.exports = {
   markReminder,
   addLesson,
   getLessons,
+  updateLesson,
   getAllLessons,
 
   saveLessonChannelMessage,

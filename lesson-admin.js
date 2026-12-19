@@ -13,7 +13,18 @@ const sections = {
   "8": "08 Exercises & Exams"
 };
 
-async function handleLessonAdmin(msg, db, send, states, publishLesson) {
+async function beginLessonEdit(chat, lesson, states, send) {
+  drafts.set(chat, { ...lesson });
+  states.set(chat, "lesson_edit_title_en");
+
+  return send(chat,
+    "✏️ <b>WAX KA BEDDEL CASHARKA</b>\n\n" +
+    "Casharka: Lesson " + lesson.lesson_number +
+    "\n\nGeli cinwaanka cusub ee English."
+  );
+}
+
+async function handleLessonAdmin(msg, db, send, states, publishLesson, updatePublishedLesson) {
   const chat = msg.chat.id;
   const text = (msg.text || "").trim();
   const state = states.get(chat);
@@ -44,6 +55,92 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson) {
   }
 
   const draft = drafts.get(chat) || {};
+
+  if (state === "lesson_edit_title_en") {
+    if (!text) {
+      await send(chat, "❌ Geli cinwaan English ah.");
+      return true;
+    }
+    draft.title_en = text;
+    drafts.set(chat, draft);
+    states.set(chat, "lesson_edit_title_so");
+    await send(chat, "Geli cinwaanka cusub ee Somali.");
+    return true;
+  }
+
+  if (state === "lesson_edit_title_so") {
+    if (!text) {
+      await send(chat, "❌ Geli cinwaan Somali ah.");
+      return true;
+    }
+    draft.title_so = text;
+    drafts.set(chat, draft);
+
+    if (draft.lesson_type === "text") {
+      states.set(chat, "lesson_edit_content");
+      await send(chat, "Hadda geli qoraalka cusub ee casharka oo dhan.");
+      return true;
+    }
+
+    try {
+      const updated = await db.updateLesson(draft.id, draft);
+      if (updated && typeof updatePublishedLesson === "function") {
+        await updatePublishedLesson(updated);
+      }
+      drafts.delete(chat);
+      states.delete(chat);
+
+      if (!updated) {
+        await send(chat, "❌ Casharka lama helin.");
+        return true;
+      }
+
+      await send(chat,
+        "✅ <b>CASHARKA WAA LA CUSBOONAYSIYAY</b>\n\n" +
+        "🇬🇧 " + updated.title_en +
+        "\n🇸🇴 " + updated.title_so +
+        "\n\nHorumarka ardayda waa la ilaaliyey."
+      );
+    } catch (error) {
+      console.error("LESSON UPDATE ERROR:", error);
+      await send(chat, "❌ Casharka lama cusboonaysiin. Eeg server logs.");
+    }
+    return true;
+  }
+
+  if (state === "lesson_edit_content") {
+    if (!text) {
+      await send(chat, "❌ Qoraalka casharku ma bannaanaan karo.");
+      return true;
+    }
+
+    draft.content_text = text;
+
+    try {
+      const updated = await db.updateLesson(draft.id, draft);
+      if (updated && typeof updatePublishedLesson === "function") {
+        await updatePublishedLesson(updated);
+      }
+      drafts.delete(chat);
+      states.delete(chat);
+
+      if (!updated) {
+        await send(chat, "❌ Casharka lama helin.");
+        return true;
+      }
+
+      await send(chat,
+        "✅ <b>CASHARKA WAA LA CUSBOONAYSIYAY</b>\n\n" +
+        "🇬🇧 " + updated.title_en +
+        "\n🇸🇴 " + updated.title_so +
+        "\n\nQoraalka casharka waa la beddelay. Horumarka ardaydana waa la ilaaliyey."
+      );
+    } catch (error) {
+      console.error("LESSON UPDATE ERROR:", error);
+      await send(chat, "❌ Casharka lama cusboonaysiin. Eeg server logs.");
+    }
+    return true;
+  }
 
   if (state === "lesson_section") {
     if (!sections[text]) {
@@ -224,4 +321,4 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson) {
   return true;
 }
 
-module.exports = { handleLessonAdmin };
+module.exports = { handleLessonAdmin, beginLessonEdit };
