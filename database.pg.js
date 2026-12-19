@@ -222,14 +222,16 @@ async function addLesson(data) {
 
     const result = await client.query(`
       INSERT INTO lessons
-      (section, lesson_number, video_file_id, title_en, title_so,
-       description_en, description_so, vocabulary, created_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      (section, lesson_number, video_file_id, lesson_type, content_text,
+       title_en, title_so, description_en, description_so, vocabulary, created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
       RETURNING id
     `, [
       data.section,
       Number(numberResult.rows[0].next_number),
-      data.video_file_id,
+      data.video_file_id || null,
+      data.lesson_type || "video",
+      data.content_text || "",
       data.title_en,
       data.title_so,
       data.description_en || "",

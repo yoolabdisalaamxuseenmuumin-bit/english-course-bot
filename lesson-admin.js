@@ -53,12 +53,35 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson) {
 
     draft.section = sections[text];
     drafts.set(chat, draft);
-    states.set(chat, "lesson_video");
+    states.set(chat, "lesson_type");
 
     await send(chat,
       "✅ Qaybta: " + draft.section +
-      "\n\nHadda ii soo dir VIDEO-ga casharka."
+      "\n\nDooro nooca casharka:" +
+      "\n\nVIDEO - Cashar muuqaal ah" +
+      "\nQORAAL - Cashar qoraal ah"
     );
+    return true;
+  }
+
+  if (state === "lesson_type") {
+    const type = text.toUpperCase();
+
+    if (type !== "VIDEO" && type !== "QORAAL") {
+      await send(chat, "❌ Qor VIDEO ama QORAAL.");
+      return true;
+    }
+
+    draft.lesson_type = type === "QORAAL" ? "text" : "video";
+    drafts.set(chat, draft);
+
+    if (type === "VIDEO") {
+      states.set(chat, "lesson_video");
+      await send(chat, "Hadda ii soo dir VIDEO-ga casharka.");
+    } else {
+      states.set(chat, "lesson_title_en");
+      await send(chat, "Geli cinwaanka English.");
+    }
     return true;
   }
 
@@ -76,6 +99,24 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson) {
     return true;
   }
 
+  if (state === "lesson_text_content") {
+    if (!text) {
+      await send(chat, "❌ Fadlan qoraalka casharka soo dir.");
+      return true;
+    }
+
+    draft.content_text = text;
+    draft.description_en = "";
+    draft.description_so = "";
+    draft.vocabulary = [];
+    drafts.set(chat, draft);
+    states.set(chat, "lesson_vocabulary");
+
+    return handleLessonAdmin(
+      { ...msg, text: "DONE" }, db, send, states, publishLesson
+    );
+  }
+
   const steps = {
     lesson_title_en: {
       field: "title_en",
@@ -84,8 +125,12 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson) {
     },
     lesson_title_so: {
       field: "title_so",
-      next: "lesson_description_en",
-      prompt: "Geli sharaxaadda English."
+      next: draft.lesson_type === "text"
+        ? "lesson_text_content"
+        : "lesson_description_en",
+      prompt: draft.lesson_type === "text"
+        ? "Hadda ii soo dir QORAALKA casharka oo dhan."
+        : "Geli sharaxaadda English."
     },
     lesson_description_en: {
       field: "description_en",
@@ -149,7 +194,7 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson) {
       if (typeof publishLesson === "function") {
         try {
           await publishLesson({ ...draft, ...lesson });
-          publishMessage = "\n\n📢 Video-ga sidoo kale waa lagu daabacay Channel-ka.";
+          publishMessage = "\n\n📢 Casharka sidoo kale waa lagu daabacay Channel-ka.";
         } catch (publishError) {
           console.error("CHANNEL PUBLISH ERROR:", publishError);
           publishMessage = "\n\n⚠️ Casharka waa la kaydiyey, laakiin Channel-ka laguma daabicin. Hubi CHANNEL_ID iyo rukhsadda bot-ka.";

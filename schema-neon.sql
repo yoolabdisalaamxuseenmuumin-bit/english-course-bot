@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS lessons (
   id BIGSERIAL PRIMARY KEY,
   section TEXT NOT NULL,
   lesson_number INTEGER NOT NULL,
-  video_file_id TEXT NOT NULL,
+  video_file_id TEXT,
+  lesson_type TEXT NOT NULL DEFAULT 'video',
+  content_text TEXT DEFAULT '',
   title_en TEXT NOT NULL,
   title_so TEXT NOT NULL,
   description_en TEXT DEFAULT '',
@@ -100,3 +102,8 @@ CREATE TABLE IF NOT EXISTS channel_settings (
   setting_key TEXT PRIMARY KEY,
   setting_value TEXT NOT NULL
 );
+
+
+ALTER TABLE lessons ALTER COLUMN video_file_id DROP NOT NULL;
+ALTER TABLE lessons ADD COLUMN IF NOT EXISTS lesson_type TEXT NOT NULL DEFAULT 'video';
+ALTER TABLE lessons ADD COLUMN IF NOT EXISTS content_text TEXT DEFAULT '';

@@ -995,24 +995,37 @@ async function sendCourseLesson(chat, lessonId, previewStudentId = null) {
     }
   }
 
-  const video = await telegram("sendVideo", {
-    chat_id: chat,
-    video: lesson.video_file_id,
-    caption: "🎓 Lesson " + lesson.lesson_number +
-      "\n🇬🇧 " + lesson.title_en +
-      "\n🇸🇴 " + lesson.title_so
-  });
+  if (lesson.lesson_type === "text") {
+    if (!lesson.content_text) {
+      return send(chat, "❌ Qoraalka casharkan lama helin.");
+    }
 
-  if (!video.ok) {
-    return send(chat, "❌ Video-ga lama soo diri karin. Fadlan maamulka la xiriir.");
+    await send(chat,
+      "🎓 <b>LESSON " + lesson.lesson_number + "</b>\n" +
+      "🇬🇧 " + escapeHTML(lesson.title_en) + "\n" +
+      "🇸🇴 " + escapeHTML(lesson.title_so) + "\n\n" +
+      escapeHTML(lesson.content_text)
+    );
+  } else {
+    const video = await telegram("sendVideo", {
+      chat_id: chat,
+      video: lesson.video_file_id,
+      caption: "🎓 Lesson " + lesson.lesson_number +
+        "\n🇬🇧 " + lesson.title_en +
+        "\n🇸🇴 " + lesson.title_so
+    });
+
+    if (!video.ok) {
+      return send(chat, "❌ Video-ga lama soo diri karin. Fadlan maamulka la xiriir.");
+    }
+
+    await send(chat,
+      "📖 <b>ENGLISH DESCRIPTION</b>\n\n" +
+      escapeHTML(lesson.description_en) +
+      "\n\n🇸🇴 <b>SHARAXAADDA SOMALI</b>\n\n" +
+      escapeHTML(lesson.description_so)
+    );
   }
-
-  await send(chat,
-    "📖 <b>ENGLISH DESCRIPTION</b>\n\n" +
-    escapeHTML(lesson.description_en) +
-    "\n\n🇸🇴 <b>SHARAXAADDA SOMALI</b>\n\n" +
-    escapeHTML(lesson.description_so)
-  );
 
   let vocabulary = [];
   try {
@@ -1202,12 +1215,24 @@ async function handle(update) {
       "🇸🇴 " + lesson.title_so + "\n\n" +
       "#EnglishSomaliAcademy";
 
-    const result = await telegram("sendVideo", {
-      chat_id: CHANNEL,
-      video: lesson.video_file_id,
-      caption,
-      parse_mode: "HTML"
-    });
+    const result = lesson.lesson_type === "text"
+      ? await telegram("sendMessage", {
+          chat_id: CHANNEL,
+          text:
+            "🎓 ENGLISH SOMALI ACADEMY\n\n" +
+            "📚 " + lesson.section + "\n" +
+            "📖 Lesson " + lesson.lesson_number + "\n" +
+            "🇬🇧 " + lesson.title_en + "\n" +
+            "🇸🇴 " + lesson.title_so + "\n\n" +
+            (lesson.content_text || "") +
+            "\n\n#EnglishSomaliAcademy"
+        })
+      : await telegram("sendVideo", {
+          chat_id: CHANNEL,
+          video: lesson.video_file_id,
+          caption,
+          parse_mode: "HTML"
+        });
 
     if (!result.ok) {
       throw new Error(result.description || "Channel video publish failed");
