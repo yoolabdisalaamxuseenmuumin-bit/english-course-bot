@@ -88,7 +88,8 @@ const COURSE_SECTIONS = [
   "05 Advanced English",
   "06 Complete Grammar",
   "07 Speaking & Listening",
-  "08 Exercises & Exams"
+  "08 Exercises & Exams",
+  "SECTION 10 – COMPLETE ENGLISH READING COURSE"
 ];
 
 function escapeHtml(value) {
@@ -663,7 +664,8 @@ const courseSections = {
   "5": "05 Advanced English",
   "6": "06 Complete Grammar",
   "7": "07 Speaking & Listening",
-  "8": "08 Exercises & Exams"
+  "8": "08 Exercises & Exams",
+  "9": "SECTION 10 – COMPLETE ENGLISH READING COURSE"
 };
 
 function escapeHTML(value) {
@@ -745,7 +747,8 @@ async function showCourseSections(chat, studentPreview = false, previewStudentId
     "5": "Xirfadaha English-ka heerka sare.",
     "6": "Baro naxwaha English-ka oo dhammaystiran.",
     "7": "Ku tababar hadalka iyo dhegeysiga.",
-    "8": "Layliyo iyo imtixaannada koorsada."
+    "8": "Layliyo iyo imtixaannada koorsada.",
+    "9": "Koorso dhammaystiran oo lagu horumarinayo akhriska English-ka."
   };
 
   const adminView = isAdmin(Number(chat)) && !studentPreview;

@@ -10,7 +10,8 @@ const sections = {
   "5": "05 Advanced English",
   "6": "06 Complete Grammar",
   "7": "07 Speaking & Listening",
-  "8": "08 Exercises & Exams"
+  "8": "08 Exercises & Exams",
+  "9": "SECTION 10 – COMPLETE ENGLISH READING COURSE"
 };
 
 async function beginLessonEdit(chat, lesson, states, send) {
@@ -144,7 +145,7 @@ async function handleLessonAdmin(msg, db, send, states, publishLesson, updatePub
 
   if (state === "lesson_section") {
     if (!sections[text]) {
-      await send(chat, "❌ Geli lambar u dhexeeya 0 iyo 8.");
+      await send(chat, "❌ Geli lambar u dhexeeya 0 iyo 9.");
       return true;
     }
 
